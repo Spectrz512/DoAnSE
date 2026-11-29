@@ -2166,6 +2166,22 @@ article.poi.playing-poi {
 <div class="toast-container" id="toastContainer"></div>
 
 <!-- Nạp Client Data Adapter trước script giao diện -->
+<!-- Lớp phủ khóa thao tác khi mã QR hết hạn hoặc phiên 24h tự động đăng xuất -->
+<div id="qrSessionLockOverlay" role="dialog" aria-modal="true" style="display:none;position:fixed;inset:0;z-index:99999;background:rgba(14,29,25,0.92);backdrop-filter:blur(8px);align-items:center;justify-content:center;padding:24px;">
+  <div style="background:#ffffff;color:#0e1d19;max-width:440px;width:100%;border-radius:20px;padding:28px 24px;text-align:center;box-shadow:0 24px 60px rgba(0,0,0,0.45);border:2px solid #c07f38;">
+    <div id="qrSessionLockIcon" style="font-size:48px;margin-bottom:12px;">⏳</div>
+    <h2 id="qrSessionLockTitle" style="font-family:var(--font-display,Georgia,serif);font-size:21px;font-weight:800;margin:0 0 10px;color:#0e1d19;">Mã QR Đã Hết Hạn</h2>
+    <p id="qrSessionLockMessage" style="font-size:14.5px;line-height:1.65;color:#3d5a50;margin:0 0 20px;">
+      ⏳ Mã QR này đã hết hạn (chỉ sử dụng trong 24h / trong ngày). Vui lòng quét mã QR mới nhất tại điểm tham quan.
+    </p>
+    <div style="display:flex;gap:10px;justify-content:center;flex-wrap:wrap;">
+      <a href="qr.html" style="display:inline-flex;align-items:center;justify-content:center;gap:6px;padding:11px 18px;border-radius:10px;background:#c07f38;color:#ffffff;font-weight:700;font-size:14px;text-decoration:none;">
+        📷 Mở Trang Mã QR Mới Nhất
+      </a>
+    </div>
+  </div>
+</div>
+
 <script src="api-client.js"></script>
 
 <script>
@@ -7720,7 +7736,10 @@ window.sendAiChatMessage = sendAiChatMessage;
 const myVisitorId = sessionStorage.getItem('tmtd-my-visitor-id') || ('VIS-' + Math.floor(1000 + Math.random() * 9000));
 sessionStorage.setItem('tmtd-my-visitor-id', myVisitorId);
 
+let qrSessionLocked = false;
+
 function broadcastVisitorPresence() {
+  if (qrSessionLocked) return;
   const curPoi = pois.find(p => p.id === currentPlayingId) || pois.find(p => position && dist(position.lat, position.lng, p.lat, p.lng) <= p.radius);
   const curLang = $('lang') ? $('lang').value : 'vi';
   const curPass = localStorage.getItem('tmtd-access-pass') || '';
@@ -7785,15 +7804,129 @@ function logVisitorAccessEvent() {
   }
 }
 
+/* ─── Xác Thực Mã QR Hiệu Lực 24h & Tự Động Đăng Xuất Sau 24 Giờ ─── */
+const QR_SESSION_EXPIRES_KEY = 'tmtd-qr-session-expires-at';
+
+function showQrSessionLockOverlay(title, message, icon = '⏳') {
+  qrSessionLocked = true;
+  if (typeof stopActiveAudioPlayback === 'function') {
+    stopActiveAudioPlayback();
+  }
+  isSpeaking = false;
+  if (typeof updatePlayerUi === 'function') {
+    try { updatePlayerUi(); } catch {}
+  }
+
+  const overlay = document.getElementById('qrSessionLockOverlay');
+  if (overlay) {
+    const iconEl = document.getElementById('qrSessionLockIcon');
+    const titleEl = document.getElementById('qrSessionLockTitle');
+    const msgEl = document.getElementById('qrSessionLockMessage');
+    if (iconEl) iconEl.textContent = icon;
+    if (titleEl) titleEl.textContent = title;
+    if (msgEl) msgEl.textContent = message;
+    overlay.style.display = 'flex';
+  }
+  document.body.style.overflow = 'hidden';
+}
+
+function forceLogoutExpiredQrSession() {
+  // 1. Dừng ngay âm thanh thuyết minh đang phát
+  if (typeof stopActiveAudioPlayback === 'function') {
+    stopActiveAudioPlayback();
+  }
+  isSpeaking = false;
+
+  // 2. Gửi tín hiệu leave lên Backend để giảm số người online trên Admin
+  notifyVisitorLeave();
+
+  // 3. Xóa phiên truy cập trong localStorage / sessionStorage
+  try {
+    localStorage.removeItem(QR_SESSION_EXPIRES_KEY);
+    localStorage.removeItem('tmtd-access-pass');
+    sessionStorage.removeItem('tmtd-my-visitor-id');
+    sessionStorage.removeItem('tmtd-played-poi-ids');
+  } catch {}
+
+  // 4. Hiển thị màn hình thông báo đã đăng xuất do quá 24 giờ
+  showQrSessionLockOverlay(
+    'Phiên Truy Cập 24h Đã Hết Hạn',
+    '🔒 Phiên tham quan 24 giờ của bạn đã kết thúc và hệ thống đã tự động đăng xuất. Vui lòng quét lại mã QR ngày mới tại điểm tham quan để tiếp tục.',
+    '🔒'
+  );
+}
+
+function checkQrSessionExpiry() {
+  if (qrSessionLocked) return true;
+  const rawExp = localStorage.getItem(QR_SESSION_EXPIRES_KEY);
+  if (!rawExp) return false;
+  const expMs = Number(rawExp);
+  if (!Number.isFinite(expMs)) return false;
+  if (Date.now() > expMs) {
+    forceLogoutExpiredQrSession();
+    return true;
+  }
+  return false;
+}
+
+async function initDailyQrSessionGuard() {
+  const urlParams = new URLSearchParams(window.location.search);
+  const isQrEntry = urlParams.get('source') === 'QR' || Boolean(urlParams.get('qrDate')) || Boolean(urlParams.get('qrToken'));
+
+  if (isQrEntry && typeof ApiClient !== 'undefined' && ApiClient.verifyDailyQr) {
+    const poiId = urlParams.get('poi') || '';
+    const qrDate = urlParams.get('qrDate') || '';
+    const qrToken = urlParams.get('qrToken') || '';
+
+    const res = await ApiClient.verifyDailyQr({ poiId, qrDate, qrToken });
+    if (res.ok && res.data) {
+      if (res.data.valid === false) {
+        notifyVisitorLeave();
+        try {
+          localStorage.removeItem(QR_SESSION_EXPIRES_KEY);
+        } catch {}
+        showQrSessionLockOverlay(
+          'Mã QR Đã Hết Hạn',
+          '⏳ Mã QR này đã hết hạn (chỉ sử dụng trong 24h / trong ngày). Vui lòng quét mã QR mới nhất tại điểm tham quan.',
+          '⏳'
+        );
+        return false;
+      }
+      if (res.data.valid === true && res.data.sessionExpiresAt) {
+        localStorage.setItem(QR_SESSION_EXPIRES_KEY, String(res.data.sessionExpiresAt));
+      }
+    }
+  } else {
+    // Nếu không vào từ link QR mới, kiểm tra phiên 24h đã lưu trong localStorage
+    if (checkQrSessionExpiry()) {
+      return false;
+    }
+  }
+
+  return true;
+}
+
+// Kiểm tra tự động đăng xuất mỗi 30 giây và mỗi khi mở lại tab
+setInterval(checkQrSessionExpiry, 30000);
+document.addEventListener('visibilitychange', () => {
+  if (document.visibilityState === 'visible') {
+    checkQrSessionExpiry();
+  }
+});
+
 /* ─── Khởi động lần đầu ─── */
-applyLanguage($('lang').value || 'vi');
-render();
-handleQrDeepLinking();
-syncPOIsFromBackend();
-loadSuggestedTours();
-initLanGpsDetection();
-logVisitorAccessEvent();
-broadcastVisitorPresence();
+(async function bootstrapVisitorApp() {
+  const qrAllowed = await initDailyQrSessionGuard();
+  applyLanguage($('lang').value || 'vi');
+  render();
+  if (!qrAllowed) return;
+  handleQrDeepLinking();
+  syncPOIsFromBackend();
+  loadSuggestedTours();
+  initLanGpsDetection();
+  logVisitorAccessEvent();
+  broadcastVisitorPresence();
+})();
 </script>
 </body>
 </html>

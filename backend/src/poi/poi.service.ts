@@ -18,6 +18,7 @@
 import { Injectable, NotFoundException } from '@nestjs/common';
 import { Language } from '@prisma/client';
 import { CreatePoiDto, NearbyPoiQueryDto } from './dto.js';
+import { assertNoPoiOverlap } from './poi-overlap.js';
 import { PoiRepository } from './poi.repository.js';
 
 @Injectable()
@@ -34,7 +35,15 @@ export class PoiService {
     return poi;
   }
 
-  create(dto: CreatePoiDto) { return this.pois.create(dto); }
+  /**
+   * Tạo POI mới. Nếu vòng bán kính chồng lên POI cũ và dto.force !== true
+   * thì ném ConflictException 409 (OVERLAPPING_POI_RADIUS).
+   */
+  async create(dto: CreatePoiDto) {
+    const candidates = await this.pois.findAllForOverlapCheck();
+    assertNoPoiOverlap(candidates, dto);
+    return this.pois.create(dto);
+  }
 
   async findNearbyWithTriggerState(query: NearbyPoiQueryDto) {
     const lat = query.lat;

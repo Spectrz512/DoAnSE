@@ -344,6 +344,10 @@ select:focus, input[type="text"]:focus {
       <span style="font-weight:700;color:var(--accent,#d97706);display:block;margin-bottom:2px;font-size:10.5px;text-transform:uppercase;">🔗 URL Thực Tế Quét Mã:</span>
       <span id="qrDirectUrlText" style="color:var(--text);font-weight:600;"></span>
     </div>
+    <div style="margin-top:10px;padding:8px 14px;background:var(--emerald-subtle,#ECFDF5);border:1px solid #A7F3D0;border-radius:10px;font-size:12.5px;color:#065F46;text-align:center;max-width:380px;width:100%;line-height:1.6;">
+      <div style="font-weight:700;">📅 Hiệu lực ngày: <span id="qrDateLabel">--/--/----</span></div>
+      <div style="font-family:var(--font-mono);font-size:12px;color:#047857;">⏳ Tự động cập nhật mã mới sau: <strong id="qrCountdownLabel">--:--:--</strong></div>
+    </div>
   </div>
 
   <!-- Landmark Banner -->
@@ -611,10 +615,49 @@ function onPoiChanged() {
 }
 
 /* ══════════════════════════════════════════════════════════════
-   5. XỬ LÝ TẠO URL DEEP-LINK VÀ VẼ MÃ QR
+   5. XỬ LÝ TẠO URL DEEP-LINK, TOKEN 24H THEO NGÀY VÀ VẼ MÃ QR
 ══════════════════════════════════════════════════════════════ */
+let dailyQrState = { poiId: null, qrDate: '', qrToken: '', expiresAtMs: 0 };
+let qrCountdownTimer = null;
+let qrUpdateSeq = 0;
+
+function formatDateDDMMYYYY(isoDate) {
+  if (!isoDate || !/^\d{4}-\d{2}-\d{2}$/.test(isoDate)) return '--/--/----';
+  const [y, m, d] = isoDate.split('-');
+  return `${d}/${m}/${y}`;
+}
+
+function formatTtlHHMMSS(totalSec) {
+  const sec = Math.max(0, Math.floor(totalSec));
+  const h = String(Math.floor(sec / 3600)).padStart(2, '0');
+  const m = String(Math.floor((sec % 3600) / 60)).padStart(2, '0');
+  const s = String(sec % 60).padStart(2, '0');
+  return `${h}:${m}:${s}`;
+}
+
+function startDailyQrCountdown() {
+  if (qrCountdownTimer) clearInterval(qrCountdownTimer);
+  const tick = () => {
+    const countdownEl = document.getElementById('qrCountdownLabel');
+    if (!dailyQrState.expiresAtMs) {
+      if (countdownEl) countdownEl.textContent = '--:--:--';
+      return;
+    }
+    const remainingSec = Math.max(0, Math.ceil((dailyQrState.expiresAtMs - Date.now()) / 1000));
+    if (countdownEl) countdownEl.textContent = formatTtlHHMMSS(remainingSec);
+    if (remainingSec <= 0) {
+      clearInterval(qrCountdownTimer);
+      qrCountdownTimer = null;
+      dailyQrState.expiresAtMs = 0;
+      updateQrCode(true);
+    }
+  };
+  tick();
+  qrCountdownTimer = setInterval(tick, 1000);
+}
+
 /**
- * Sinh chuỗi URL hoàn chỉnh chứa các tham số poi, lang, tour, source=QR.
+ * Sinh chuỗi URL hoàn chỉnh chứa các tham số poi, lang, tour, source=QR, qrDate, qrToken.
  * Đảm bảo tuyệt đối không chứa 'localhost'.
  */
 function getCleanQrUrl() {
@@ -641,12 +684,40 @@ function getCleanQrUrl() {
   if (lang && lang !== 'vi') params.set('lang', lang);
   if (tour) params.set('tour', tour);
   params.set('source', 'QR');
+  if (dailyQrState.qrDate) params.set('qrDate', dailyQrState.qrDate);
+  if (dailyQrState.qrToken) params.set('qrToken', dailyQrState.qrToken);
 
   const qs = params.toString();
   return qs ? `${base}?${qs}` : base;
 }
 
-function updateQrCode() {
+async function updateQrCode(forceRefreshDaily = false) {
+  const seq = ++qrUpdateSeq;
+  const poi = document.getElementById('poiSelect')?.value || '';
+
+  if (
+    forceRefreshDaily ||
+    dailyQrState.poiId !== poi ||
+    !dailyQrState.qrToken ||
+    Date.now() >= dailyQrState.expiresAtMs
+  ) {
+    if (typeof ApiClient !== 'undefined' && ApiClient.fetchDailyQr) {
+      const qrRes = await ApiClient.fetchDailyQr(poi);
+      if (seq !== qrUpdateSeq) return;
+      if (qrRes.ok && qrRes.data) {
+        dailyQrState = {
+          poiId: poi,
+          qrDate: qrRes.data.qrDate || '',
+          qrToken: qrRes.data.qrToken || '',
+          expiresAtMs: Date.now() + Math.max(1, Number(qrRes.data.ttlSeconds) || 0) * 1000,
+        };
+        const dateEl = document.getElementById('qrDateLabel');
+        if (dateEl) dateEl.textContent = formatDateDDMMYYYY(dailyQrState.qrDate);
+        startDailyQrCountdown();
+      }
+    }
+  }
+
   const targetUrl = getCleanQrUrl();
   const directUrlEl = document.getElementById('qrDirectUrlText');
   if (directUrlEl) directUrlEl.textContent = targetUrl;

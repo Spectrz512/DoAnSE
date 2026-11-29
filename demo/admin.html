@@ -1721,6 +1721,10 @@ tr:hover td { background: var(--bg-subtle); }
             <span style="font-weight:700;color:#d97706;display:block;font-size:10px;text-transform:uppercase;">🔗 URL Thực Tế Quét Mã:</span>
             <span id="standeeDirectUrlText" style="font-weight:600;color:#1e293b;"></span>
           </div>
+          <div style="margin-top:8px;padding:6px 10px;background:#ecfdf5;border:1px solid #a7f3d0;border-radius:6px;font-size:11.5px;color:#065f46;text-align:center;line-height:1.6;">
+            <div style="font-weight:700;">📅 Hiệu lực ngày: <span id="standeeQrDateLabel">--/--/----</span></div>
+            <div style="font-family:var(--font-mono);font-size:11px;color:#047857;">⏳ Tự động cập nhật mã mới sau: <strong id="standeeQrCountdownLabel">--:--:--</strong></div>
+          </div>
 
           <div class="standee-instructions">
             📱 <b>Quét mã bằng Camera điện thoại</b><br>
@@ -2456,9 +2460,11 @@ window.uploadAudioForCurrentPoi = uploadAudioForCurrentPoi;
 /**
  * Lưu thông tin điểm di tích (Tên, Tọa độ, Bán kính Geofence, Bản thuyết minh)
  * lên Backend qua ApiClient.savePoi() và ApiClient.upsertNarration().
+ * Hỗ trợ phát hiện chồng lấn bán kính Geofence (HTTP 409 OVERLAPPING_POI_RADIUS)
+ * và cho phép Admin xác nhận ghi đè với force=true.
  * Tự động ghi nhật ký kiểm toán (Audit Log) cho hành động CREATE/UPDATE.
  */
-async function saveCurrentPoi() {
+async function saveCurrentPoi(force = false) {
   const oldId = document.getElementById('editId').value;
   let p = pois.find(x => x.id === oldId);
   const isNew = !p || String(oldId).startsWith('poi-');
@@ -2490,7 +2496,7 @@ async function saveCurrentPoi() {
 
   const adminKey = getAdminKey();
   const poiPayload = {
-    ...(isNew ? {} : { id: p.id }),
+    ...(isNew ? { force: Boolean(force) } : { id: p.id }),
     name: p.name,
     description: (p.text?.vi?.[1] || langDesc || `${p.name} - ${p.address}`).slice(0, 500),
     latitude: p.lat,
@@ -2508,6 +2514,19 @@ async function saveCurrentPoi() {
   try {
     const poiRes = await ApiClient.savePoi(poiPayload, adminKey);
     if (!poiRes.ok) {
+      if (poiRes.status === 409 && poiRes.body && poiRes.body.code === 'OVERLAPPING_POI_RADIUS' && !force) {
+        const existingPoi = poiRes.body.existingPoi || {};
+        const distanceMeters = poiRes.body.distanceMeters ?? 0;
+        const existingName = existingPoi.nameVi || existingPoi.id || 'POI cũ';
+        const existingRadius = existingPoi.triggerRadiusMeters ?? 50;
+        const confirmed = window.confirm(
+          `⚠️ Cảnh báo: Địa điểm mới đang nằm trong bán kính (chồng lên) POI cũ "${existingName}" (cách ${distanceMeters}m, bán kính cũ ${existingRadius}m).\n\nBạn có muốn tiếp tục thêm địa điểm này không?`
+        );
+        if (confirmed) {
+          return saveCurrentPoi(true);
+        }
+        return;
+      }
       alert(`❌ Lỗi lưu POI lên máy chủ: ${poiRes.error}`);
       return;
     }
@@ -2767,13 +2786,76 @@ async function generateAdminPassCode() {
   }
 }
 
-function renderQrStudio() {
+let standeeDailyQrCache = { poiId: null, qrDate: '', qrToken: '', expiresAtMs: 0 };
+let standeeQrCountdownTimer = null;
+let standeeQrRenderSeq = 0;
+
+function formatVietnamDateDDMMYYYY(isoDate) {
+  if (!isoDate || !/^\d{4}-\d{2}-\d{2}$/.test(isoDate)) return '--/--/----';
+  const [y, m, d] = isoDate.split('-');
+  return `${d}/${m}/${y}`;
+}
+
+function formatCountdownHHMMSS(totalSec) {
+  const sec = Math.max(0, Math.floor(totalSec));
+  const h = String(Math.floor(sec / 3600)).padStart(2, '0');
+  const m = String(Math.floor((sec % 3600) / 60)).padStart(2, '0');
+  const s = String(sec % 60).padStart(2, '0');
+  return `${h}:${m}:${s}`;
+}
+
+function startStandeeQrCountdown() {
+  if (standeeQrCountdownTimer) clearInterval(standeeQrCountdownTimer);
+  const tick = () => {
+    const label = document.getElementById('standeeQrCountdownLabel');
+    if (!standeeDailyQrCache.expiresAtMs) {
+      if (label) label.textContent = '--:--:--';
+      return;
+    }
+    const remainingSec = Math.max(0, Math.ceil((standeeDailyQrCache.expiresAtMs - Date.now()) / 1000));
+    if (label) label.textContent = formatCountdownHHMMSS(remainingSec);
+    if (remainingSec <= 0) {
+      clearInterval(standeeQrCountdownTimer);
+      standeeQrCountdownTimer = null;
+      standeeDailyQrCache.expiresAtMs = 0;
+      renderQrStudio(true);
+    }
+  };
+  tick();
+  standeeQrCountdownTimer = setInterval(tick, 1000);
+}
+
+async function renderQrStudio(forceRefreshDaily = false) {
+  const seq = ++standeeQrRenderSeq;
   const poiId = document.getElementById('qrPoiSelect')?.value || '';
   const tourId = document.getElementById('qrTourSelect')?.value || '';
   const lang = document.getElementById('qrLangSelect')?.value || 'vi';
   const pass = (document.getElementById('qrPassCodeInput')?.value || '').trim();
 
   const p = pois.find(x => x.id === poiId) || pois[0];
+
+  if (
+    forceRefreshDaily ||
+    standeeDailyQrCache.poiId !== poiId ||
+    !standeeDailyQrCache.qrToken ||
+    Date.now() >= standeeDailyQrCache.expiresAtMs
+  ) {
+    if (typeof ApiClient !== 'undefined' && ApiClient.fetchDailyQr) {
+      const qrRes = await ApiClient.fetchDailyQr(poiId);
+      if (seq !== standeeQrRenderSeq) return;
+      if (qrRes.ok && qrRes.data) {
+        standeeDailyQrCache = {
+          poiId,
+          qrDate: qrRes.data.qrDate || '',
+          qrToken: qrRes.data.qrToken || '',
+          expiresAtMs: Date.now() + Math.max(1, Number(qrRes.data.ttlSeconds) || 0) * 1000,
+        };
+        const dateEl = document.getElementById('standeeQrDateLabel');
+        if (dateEl) dateEl.textContent = formatVietnamDateDDMMYYYY(standeeDailyQrCache.qrDate);
+        startStandeeQrCountdown();
+      }
+    }
+  }
 
   let lanOrigin = (document.getElementById('qrLanOriginInput')?.value || '').trim().replace(/\/+$/, '');
   if (!lanOrigin || lanOrigin.includes('localhost') || lanOrigin.includes('127.0.0.1')) {
@@ -2785,10 +2867,13 @@ function renderQrStudio() {
 
   const baseOrigin = `${lanOrigin}/index.html`;
   const params = new URLSearchParams();
-  if (pass) params.set('pass', pass);
-  if (lang) params.set('lang', lang);
-  if (tourId) params.set('tour', tourId);
   if (poiId) params.set('poi', poiId);
+  if (tourId) params.set('tour', tourId);
+  if (lang) params.set('lang', lang);
+  if (pass) params.set('pass', pass);
+  params.set('source', 'QR');
+  if (standeeDailyQrCache.qrDate) params.set('qrDate', standeeDailyQrCache.qrDate);
+  if (standeeDailyQrCache.qrToken) params.set('qrToken', standeeDailyQrCache.qrToken);
 
   const qs = params.toString();
   const targetUrl = qs ? `${baseOrigin}?${qs}` : baseOrigin;

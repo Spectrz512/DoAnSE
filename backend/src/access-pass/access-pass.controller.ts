@@ -9,13 +9,24 @@
  * ==============================================================================
  */
 
-import { Body, Controller, Get, Param, Post } from '@nestjs/common';
+import { Body, Controller, Get, HttpCode, HttpStatus, Param, Post, Query } from '@nestjs/common';
 import { AccessPassService } from './access-pass.service.js';
-import { ActivateAccessPassDto, CreateAccessPassDto } from './dto.js';
+import { ActivateAccessPassDto, CreateAccessPassDto, VerifyDailyQrDto } from './dto.js';
 
-@Controller('access-passes')
+@Controller(['access-passes', 'access-pass'])
 export class AccessPassController {
   constructor(private readonly service: AccessPassService) {}
+
+  @Get('daily-qr')
+  getDailyQr(@Query('poiId') poiId?: string) {
+    return this.service.getDailyQr(poiId);
+  }
+
+  @Post('verify-qr')
+  @HttpCode(HttpStatus.OK)
+  verifyDailyQr(@Body() dto: VerifyDailyQrDto) {
+    return this.service.verifyDailyQr(dto);
+  }
 
   @Post('activate')
   activate(@Body() dto: ActivateAccessPassDto) {

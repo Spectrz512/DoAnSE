@@ -1,5 +1,5 @@
 import { Type } from 'class-transformer';
-import { IsEnum, IsInt, IsNumber, IsOptional, IsString, Max, Min, MinLength } from 'class-validator';
+import { IsBoolean, IsEnum, IsInt, IsNumber, IsOptional, IsString, Max, Min, MinLength } from 'class-validator';
 import { Language, PoiStatus } from '@prisma/client';
 
 export class CreatePoiDto {
@@ -49,6 +49,14 @@ export class CreatePoiDto {
   @IsOptional()
   @IsEnum(PoiStatus)
   status?: PoiStatus;
+
+  /**
+   * Bỏ qua cảnh báo chồng lấn bán kính Geofence (mặc định false).
+   * Client gửi force=true sau khi Quản trị viên xác nhận ở hộp thoại.
+   */
+  @IsOptional()
+  @IsBoolean()
+  force?: boolean = false;
 }
 
 export class UpdatePoiDto {

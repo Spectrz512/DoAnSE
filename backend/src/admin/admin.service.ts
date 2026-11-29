@@ -17,6 +17,7 @@ import { mkdirSync, writeFileSync } from 'node:fs';
 import { basename, extname, join } from 'node:path';
 import { CreatePoiDto, UpdatePoiDto } from '../poi/dto.js';
 import { PoiRepository } from '../poi/poi.repository.js';
+import { assertNoPoiOverlap } from '../poi/poi-overlap.js';
 import { AdminRepository } from './admin.repository.js';
 import { UploadAudioDto, type UploadedAudioFile, UpsertNarrationDto } from './dto.js';
 
@@ -51,7 +52,14 @@ export class AdminService {
     return this.admin.listAuditEvents();
   }
 
-  createPoi(dto: CreatePoiDto) {
+  /**
+   * POST /api/admin/pois — kiểm tra chồng lấn bán kính Geofence trước khi tạo.
+   * force=false + chồng lấn → 409 OVERLAPPING_POI_RADIUS; force=true → lưu bình thường.
+   * POI mới luôn nhận id cuid() mới nên không vướng ràng buộc UNIQUE khi lưu trùng vị trí.
+   */
+  async createPoi(dto: CreatePoiDto) {
+    const candidates = await this.pois.findAllForOverlapCheck();
+    assertNoPoiOverlap(candidates, dto);
     return this.admin.createPoi(dto);
   }
 

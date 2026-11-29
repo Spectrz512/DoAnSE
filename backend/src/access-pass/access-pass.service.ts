@@ -10,13 +10,120 @@
 
 import { BadRequestException, Injectable, NotFoundException } from '@nestjs/common';
 import { Language, PassStatus } from '@prisma/client';
-import { randomBytes } from 'crypto';
+import { createHmac, randomBytes, timingSafeEqual } from 'crypto';
 import { AccessPassRepository } from './access-pass.repository.js';
-import { ActivateAccessPassDto, CreateAccessPassDto } from './dto.js';
+import { ActivateAccessPassDto, CreateAccessPassDto, VerifyDailyQrDto } from './dto.js';
+
+const DAILY_QR_SESSION_MS = 24 * 60 * 60 * 1000;
+const QR_EXPIRED_MESSAGE =
+  'Mã QR đã hết hạn (quá 24h hoặc đã sang ngày mới). Vui lòng quét mã QR mới.';
+
+/**
+ * Lấy ngày hiện tại theo múi giờ Việt Nam (Asia/Ho_Chi_Minh, định dạng YYYY-MM-DD).
+ */
+function formatHoChiMinhDate(date: Date): string {
+  return new Intl.DateTimeFormat('en-CA', {
+    timeZone: 'Asia/Ho_Chi_Minh',
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+  }).format(date);
+}
+
+/**
+ * Tính mốc 00:00:00 của ngày hôm sau theo giờ Việt Nam (UTC+7, không có DST).
+ */
+function getNextHoChiMinhMidnightMs(qrDate: string): number {
+  const startOfDayMs = new Date(`${qrDate}T00:00:00+07:00`).getTime();
+  return startOfDayMs + DAILY_QR_SESSION_MS;
+}
 
 @Injectable()
 export class AccessPassService {
   constructor(private readonly repository: AccessPassRepository) {}
+
+  private getQrSecret(): string {
+    return (process.env.QR_TOKEN_SECRET || 'saigon-di-san-qr-secret').trim();
+  }
+
+  private signDailyQr(poiId: string | undefined, qrDate: string): string {
+    const normalizedPoi = (poiId || 'all').trim() || 'all';
+    return createHmac('sha256', this.getQrSecret())
+      .update(`${normalizedPoi}:${qrDate}`)
+      .digest('hex');
+  }
+
+  /**
+   * Sinh token QR hiệu lực trong ngày hiện tại (múi giờ Asia/Ho_Chi_Minh).
+   * Trả về qrDate, qrToken, issuedAt, expiresAt (23:59:59+07:00) và ttlSeconds đến 00:00 hôm sau.
+   */
+  getDailyQr(poiId?: string, now: Date = new Date()) {
+    const qrDate = formatHoChiMinhDate(now);
+    const qrToken = this.signDailyQr(poiId, qrDate);
+    const nextMidnightMs = getNextHoChiMinhMidnightMs(qrDate);
+    const ttlSeconds = Math.max(0, Math.ceil((nextMidnightMs - now.getTime()) / 1000));
+    const expiresAt = new Date(nextMidnightMs - 1000).toISOString();
+
+    return {
+      poiId: (poiId || '').trim(),
+      qrDate,
+      qrToken,
+      issuedAt: now.toISOString(),
+      expiresAt,
+      ttlSeconds,
+    };
+  }
+
+  /**
+   * Xác thực chữ ký HMAC và ngày hiệu lực của mã QR hàng ngày.
+   * - Hợp lệ: cấp phiên sử dụng 24h (sessionExpiresAt).
+   * - Sai chữ ký hoặc đã sang ngày mới / quá 24h: trả về { valid: false, reason: 'QR_EXPIRED' }.
+   */
+  verifyDailyQr(dto: VerifyDailyQrDto, now: Date = new Date()) {
+    const qrDate = (dto.qrDate || '').trim();
+    const qrToken = (dto.qrToken || '').trim();
+
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(qrDate) || !qrToken) {
+      return {
+        valid: false,
+        reason: 'QR_EXPIRED' as const,
+        message: QR_EXPIRED_MESSAGE,
+      };
+    }
+
+    const today = formatHoChiMinhDate(now);
+    const issuedDayStartMs = new Date(`${qrDate}T00:00:00+07:00`).getTime();
+    const ageMs = now.getTime() - issuedDayStartMs;
+
+    if (qrDate !== today || Number.isNaN(issuedDayStartMs) || ageMs < 0 || ageMs >= DAILY_QR_SESSION_MS) {
+      return {
+        valid: false,
+        reason: 'QR_EXPIRED' as const,
+        message: QR_EXPIRED_MESSAGE,
+      };
+    }
+
+    const expectedToken = this.signDailyQr(dto.poiId, qrDate);
+    const expectedBuf = Buffer.from(expectedToken, 'utf8');
+    const providedBuf = Buffer.from(qrToken, 'utf8');
+
+    const isMatch =
+      expectedBuf.length === providedBuf.length && timingSafeEqual(expectedBuf, providedBuf);
+
+    if (!isMatch) {
+      return {
+        valid: false,
+        reason: 'QR_EXPIRED' as const,
+        message: QR_EXPIRED_MESSAGE,
+      };
+    }
+
+    return {
+      valid: true,
+      qrDate,
+      sessionExpiresAt: now.getTime() + DAILY_QR_SESSION_MS,
+    };
+  }
 
   async create(dto: CreateAccessPassDto) {
     const code = dto.code || `QR-${randomBytes(4).toString('hex').toUpperCase()}`;
