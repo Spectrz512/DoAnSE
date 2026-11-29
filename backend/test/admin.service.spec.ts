@@ -1,4 +1,4 @@
-import { BadRequestException } from '@nestjs/common';
+import { BadRequestException, ConflictException } from '@nestjs/common';
 import { existsSync, unlinkSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, expect, it, vi } from 'vitest';
@@ -65,8 +65,11 @@ describe('AdminService (UC3 & UC7 - Multilingual POI Management & Audit Events)'
     },
   ]);
 
+  const findAllForOverlapCheckMock = vi.fn().mockResolvedValue([]);
+
   const mockPoiRepo = {
     find: findPoiMock,
+    findAllForOverlapCheck: findAllForOverlapCheckMock,
   } as unknown as PoiRepository;
 
   const mockAdminRepo = {
@@ -238,6 +241,70 @@ describe('AdminService (UC3 & UC7 - Multilingual POI Management & Audit Events)'
       'Audio file exceeds the 15MB limit',
     );
   });
+
+  it('ném ConflictException (409 OVERLAPPING_POI_RADIUS) khi tạo POI chồng bán kính với force=false', async () => {
+    findAllForOverlapCheckMock.mockResolvedValueOnce([
+      {
+        id: 'dinh-doc-lap',
+        name: 'Dinh Độc Lập',
+        latitude: 10.777,
+        longitude: 106.6953,
+        activationRadius: 60,
+      },
+    ]);
+
+    let caught: unknown;
+    try {
+      await service.createPoi({
+        name: 'Cổng Phụ Dinh Độc Lập',
+        description: 'Khu vực cổng phụ gần Dinh Độc Lập',
+        latitude: 10.77715,
+        longitude: 106.69535,
+        category: 'culture',
+        activationRadius: 50,
+        force: false,
+      });
+    } catch (err) {
+      caught = err;
+    }
+
+    expect(caught).toBeInstanceOf(ConflictException);
+    const response = (caught as ConflictException).getResponse() as Record<string, unknown>;
+    expect(response.statusCode).toBe(409);
+    expect(response.code).toBe('OVERLAPPING_POI_RADIUS');
+    expect(typeof response.distanceMeters).toBe('number');
+    expect(response.existingPoi).toMatchObject({
+      id: 'dinh-doc-lap',
+      code: 'dinh-doc-lap',
+      nameVi: 'Dinh Độc Lập',
+      triggerRadiusMeters: 60,
+    });
+  });
+
+  it('cho phép tạo POI chồng bán kính khi Admin xác nhận force=true', async () => {
+    findAllForOverlapCheckMock.mockResolvedValueOnce([
+      {
+        id: 'dinh-doc-lap',
+        name: 'Dinh Độc Lập',
+        latitude: 10.777,
+        longitude: 106.6953,
+        activationRadius: 60,
+      },
+    ]);
+
+    const created = await service.createPoi({
+      name: 'Cổng Phụ Dinh Độc Lập',
+      description: 'Khu vực cổng phụ gần Dinh Độc Lập',
+      latitude: 10.77715,
+      longitude: 106.69535,
+      category: 'culture',
+      activationRadius: 50,
+      force: true,
+    });
+
+    expect(created.id).toBe('poi-new');
+    expect(createPoiMock).toHaveBeenCalled();
+  });
 });
 
-
+

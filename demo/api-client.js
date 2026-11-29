@@ -886,7 +886,7 @@
       });
       return { ok: true, poi: saved };
     } catch (err) {
-      return { ok: false, error: err.message };
+      return { ok: false, error: err.message, status: err.status, body: err.body };
     }
   }
 
@@ -947,6 +947,34 @@
     }
   }
 
+  /**
+   * Lấy mã QR hiệu lực theo ngày hiện tại (múi giờ Asia/Ho_Chi_Minh) từ Backend
+   */
+  async function fetchDailyQr(poiId = '') {
+    try {
+      const qs = poiId ? `?poiId=${encodeURIComponent(poiId)}` : '';
+      const data = await safeFetch(`/access-pass/daily-qr${qs}`, { method: 'GET' });
+      return { ok: true, data };
+    } catch (err) {
+      return { ok: false, error: err.message };
+    }
+  }
+
+  /**
+   * Xác thực mã QR hàng ngày (chữ ký HMAC & hiệu lực 24h)
+   */
+  async function verifyDailyQr({ poiId = '', qrDate = '', qrToken = '' } = {}) {
+    try {
+      const data = await safeFetch('/access-pass/verify-qr', {
+        method: 'POST',
+        body: JSON.stringify({ poiId, qrDate, qrToken })
+      });
+      return { ok: true, data };
+    } catch (err) {
+      return { ok: false, error: err.message };
+    }
+  }
+
   const ApiClient = {
     setBaseUrl,
     resolveBaseUrl,
@@ -978,6 +1006,9 @@
     sendChatMessage,
     // Network & System Info
     fetchNetworkInfo,
+    // Daily QR (24h TTL)
+    fetchDailyQr,
+    verifyDailyQr,
     // Admin & Simulation Methods
     fetchAdminStats,
     fetchAccessStats,

@@ -38,3 +38,17 @@ export class AccessPassStatusDto {
   expiresAt!: Date | null;
   tourId?: string | null;
 }
+
+export class VerifyDailyQrDto {
+  @IsOptional()
+  @IsString()
+  poiId?: string;
+
+  @IsOptional()
+  @IsString()
+  qrDate?: string;
+
+  @IsOptional()
+  @IsString()
+  qrToken?: string;
+}

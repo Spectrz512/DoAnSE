@@ -77,6 +77,13 @@ export class PoiRepository {
     return this.prisma.poi.findUnique({ where: { id }, include: { narrations: true } });
   }
 
+  /** Lấy tọa độ & bán kính của mọi POI (kể cả DRAFT) để kiểm tra chồng lấn Geofence. */
+  findAllForOverlapCheck() {
+    return this.prisma.poi.findMany({
+      select: { id: true, name: true, latitude: true, longitude: true, activationRadius: true },
+    });
+  }
+
   create(dto: CreatePoiDto) {
     return this.prisma.poi.create({
       data: {
