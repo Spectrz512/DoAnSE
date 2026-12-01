@@ -3178,10 +3178,10 @@ function renderLivePresenceData(exactCount, liveMetrics) {
   const visitors = getActiveVisitorsCombined();
   const totalCount = typeof exactCount === 'number' ? exactCount : visitors.length;
 
-  // 1. Header & KPI
-  document.getElementById('headerVisitorCount').textContent = totalCount;
-  document.getElementById('radarTotalActive').textContent = totalCount;
-  document.getElementById('rosterCountBadge').textContent = `${totalCount} người`;
+  const rawOnline = hasServerMetrics
+    ? latestLiveMetrics.onlineVisitors
+    : (typeof exactCount === 'number' ? exactCount : visitors.length);
+  const totalCount = Math.max(0, Number(rawOnline) || 0);
 
   const speakingCount = liveMetrics && typeof liveMetrics.speakingCount === 'number'
     ? liveMetrics.speakingCount
@@ -3217,18 +3217,29 @@ function renderLivePresenceData(exactCount, liveMetrics) {
     }
   });
 
-  // Tìm top hotspot
-  let topHotspot = null;
+  // Tìm top hotspot (ưu tiên hottestPoi từ nguồn chuẩn Backend)
+  const serverHotspot = latestLiveMetrics && latestLiveMetrics.hottestPoi;
+  let topHotspotName = '';
   let maxHotspotCount = 0;
-  Object.values(poiDensity).forEach(item => {
-    if (item.visitors.length > maxHotspotCount) {
-      maxHotspotCount = item.visitors.length;
-      topHotspot = item.poi;
-    }
-  });
-  document.getElementById('radarTopHotspot').textContent = (totalCount > 0 && topHotspot)
-    ? `${topHotspot.name} (${maxHotspotCount})`
-    : '-- (0)';
+
+  if (serverHotspot && Number(serverHotspot.count) > 0) {
+    topHotspotName = serverHotspot.name || serverHotspot.poiId;
+    maxHotspotCount = Number(serverHotspot.count) || 0;
+  } else {
+    Object.values(poiDensity).forEach(item => {
+      if (item.visitors.length > maxHotspotCount) {
+        maxHotspotCount = item.visitors.length;
+        topHotspotName = item.poi.name;
+      }
+    });
+  }
+
+  const hotspotEl = document.getElementById('radarTopHotspot');
+  if (hotspotEl) {
+    hotspotEl.textContent = (totalCount > 0 && topHotspotName && maxHotspotCount > 0)
+      ? `${topHotspotName} (${maxHotspotCount})`
+      : '-- (0)';
+  }
 
   // 3. Render Density Grid Cards
   document.getElementById('densityGrid').innerHTML = pois.map(p => {
@@ -3568,7 +3579,7 @@ async function syncAdminDataFromApi() {
       const s = res.stats;
       const lm = (s && typeof s.liveMetrics === 'object' && s.liveMetrics) ? s.liveMetrics : s;
 
-      // 0. Đồng bộ Real Active Visitors từ cơ sở dữ liệu
+      // 0. Đồng bộ Real Active Visitors & Live Metrics từ 1 nguồn chuẩn duy nhất (TTL 45s)
       if (Array.isArray(s.activeVisitorSessions)) {
         realActiveVisitorSessions = s.activeVisitorSessions;
       }
@@ -3602,8 +3613,9 @@ async function syncAdminDataFromApi() {
       if (document.getElementById('kpiCompletedRate')) {
         document.getElementById('kpiCompletedRate').textContent = `${compRate}%`;
       }
+      // Thẻ "Đang Nghe Trực Tiếp (Live)" dùng chung liveListenersVal với thẻ "Đang Nghe Thuyết Minh" (luôn <= onlineVisitorsVal)
       if (document.getElementById('kpiActiveSessions')) {
-        document.getElementById('kpiActiveSessions').textContent = activeSessionsVal;
+        document.getElementById('kpiActiveSessions').textContent = String(liveListenersVal);
       }
       if (document.getElementById('kpiConcurrentListeners')) {
         document.getElementById('kpiConcurrentListeners').textContent = onlineVisitorsVal;

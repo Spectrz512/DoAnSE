@@ -15,6 +15,7 @@ import { Language, ListeningMode, ListeningStatus, PoiStatus } from '@prisma/cli
 import { PrismaService } from '../database/prisma.service.js';
 import { CreatePoiDto, UpdatePoiDto } from '../poi/dto.js';
 import { UpsertNarrationDto } from './dto.js';
+import { computeLiveMetrics, LIVE_TTL_SECONDS } from './live-metrics.js';
 
 export interface LiveMetrics {
   onlineVisitors: number;
@@ -139,8 +140,6 @@ export class AdminRepository {
    * Thống kê tổng hợp toàn diện phục vụ Admin Dashboard (Nhóm A & Nhóm B)
    */
   async getStats() {
-    const tenMinutesAgo = new Date(Date.now() - 10 * 60 * 1000);
-    const twoMinutesAgo = new Date(Date.now() - 2 * 60 * 1000);
     const todayStart = new Date();
     todayStart.setHours(0, 0, 0, 0);
 
@@ -149,6 +148,7 @@ export class AdminRepository {
     sevenDaysAgo.setHours(0, 0, 0, 0);
 
     const [
+      liveSnapshot,
       totalVisits,
       todayVisits,
       totalPois,
@@ -176,6 +176,9 @@ export class AdminRepository {
       visitsLast7Days,
       topVisitedPoisRaw,
     ] = await Promise.all([
+      // Nguồn chuẩn duy nhất cho toàn bộ chỉ số trực tuyến (TTL 45s)
+      this.getLiveSnapshot(LIVE_TTL_SECONDS),
+
       // Lượt truy cập
       this.prisma.accessEvent.count(),
       this.prisma.accessEvent.count({ where: { createdAt: { gte: todayStart } } }),
@@ -187,7 +190,7 @@ export class AdminRepository {
       this.prisma.narration.count(),
       this.prisma.tour.count(),
 
-      // Lượt nghe & Phiên nghe
+      // Lượt nghe tích lũy
       this.prisma.listeningEvent.count(),
       this.prisma.listeningEvent.count({
         where: { status: ListeningStatus.COMPLETED },

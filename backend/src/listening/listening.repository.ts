@@ -389,7 +389,7 @@ export class ListeningRepository {
     }
   }
 
-  getActiveSessions(withinSeconds = 60) {
+  getActiveSessions(withinSeconds = 45) {
     const threshold = new Date(Date.now() - withinSeconds * 1000);
     return this.prisma.visitorSession.findMany({
       where: {
