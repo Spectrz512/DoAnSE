@@ -174,6 +174,6 @@ npm run build
 ## 7. Tài liệu phân công nhiệm vụ chi tiết
 
 Nội dung phân chia công việc kỹ thuật cho từng thành viên được lưu tại thư mục `docs/tasks/`:
-- **Lê Tấn Phát (Lead):** `docs/tasks/task-tan-phat.md`
-- **Trần Lê Trung (Dev):** `docs/tasks/task-trung.md`
+- **Trần Lê Trung (Lead):** `docs/tasks/task-trung.md`
+- **Lê Tấn Phát (Dev):** `docs/tasks/task-tan-phat.md`
 - **Như Phát (Dev):** `docs/tasks/task-nhu-phat.md`
