@@ -6893,7 +6893,11 @@ function speak(id, manual = false) {
       ? apiBase.replace(/\/api\/?$/, '') + uploadedAudioUrl
       : uploadedAudioUrl;
     activeEngine = 'mp3';
+<<<<<<< HEAD
     activeEngineDetail = 'uploads';
+=======
+    activeEngineDetail = uploadedAudioUrl.includes('/uploads/audio-v2') ? 'audio-v2' : 'uploads';
+>>>>>>> origin/main
     const audioEl = new Audio(resolvedUrl);
     audioEl.playbackRate = currentPlaybackRate;
     currentAudioEl = audioEl;

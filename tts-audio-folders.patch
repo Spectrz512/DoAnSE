@@ -1,0 +1,697 @@
+diff --git a/backend/src/app.module.ts b/backend/src/app.module.ts
+index b1daf19..025e854 100644
+--- a/backend/src/app.module.ts
++++ b/backend/src/app.module.ts
+@@ -22,6 +22,7 @@ import { ListeningModule } from './listening/listening.module.js';
+ import { AdminModule } from './admin/admin.module.js';
+ import { AccessPassModule } from './access-pass/access-pass.module.js';
+ import { AccessEventModule } from './access-event/access-event.module.js';
++import { TtsModule } from './tts/tts.module.js';
+ 
+ @Module({
+   imports: [
+@@ -39,6 +40,7 @@ import { AccessEventModule } from './access-event/access-event.module.js';
+     AdminModule,
+     AccessPassModule,
+     AccessEventModule,
++    TtsModule,
+   ],
+   controllers: [AppController],
+ })
+diff --git a/backend/src/tts/audio-folder.store.ts b/backend/src/tts/audio-folder.store.ts
+new file mode 100644
+index 0000000..cd225a6
+--- /dev/null
++++ b/backend/src/tts/audio-folder.store.ts
+@@ -0,0 +1,108 @@
++/**
++ * ==============================================================================
++ * MODULE: TTS
++ * TẦNG: DATA ACCESS LAYER (TRUY CẬP THƯ MỤC FILE AUDIO)
++ * ==============================================================================
++ * Vai trò:
++ * - Quản lý 2 thư mục lưu audio:
++ *     + Folder 1 (TTS_OUTPUT_DIR, mặc định uploads/tts-output): nơi lưu file vừa sinh từ TTS.
++ *     + Folder 2 (TTS_PUBLISH_DIR, mặc định uploads/audio): thư mục web phát audio (/uploads/audio/...).
++ * - Chỉ thao tác file, không chứa luật nghiệp vụ.
++ * ==============================================================================
++ */
++
++import { Injectable } from '@nestjs/common';
++import { existsSync } from 'node:fs';
++import { copyFile, mkdir, readdir, rename, stat, unlink, writeFile } from 'node:fs/promises';
++import { isAbsolute, join, relative, sep } from 'node:path';
++
++export interface AudioFileInfo {
++  filename: string;
++  size: number;
++  modifiedAt: string;
++}
++
++/** Tìm thư mục uploads giống cách app.setup.ts phục vụ đường dẫn /uploads. */
++function resolveUploadsRoot(): string {
++  if (process.env.UPLOADS_DIR) return process.env.UPLOADS_DIR;
++  const candidates = [
++    join(process.cwd(), 'uploads'),
++    join(process.cwd(), 'backend', 'uploads'),
++    join(process.cwd(), '..', 'uploads'),
++  ];
++  return candidates.find((p) => existsSync(p)) || candidates[0];
++}
++
++@Injectable()
++export class AudioFolderStore {
++  readonly uploadsRoot: string;
++  readonly folder1: string;
++  readonly folder2: string;
++
++  constructor() {
++    this.uploadsRoot = resolveUploadsRoot();
++    this.folder1 = process.env.TTS_OUTPUT_DIR || join(this.uploadsRoot, 'tts-output');
++    this.folder2 = process.env.TTS_PUBLISH_DIR || join(this.uploadsRoot, 'audio');
++  }
++
++  /** Nhãn ngắn gọn của thư mục để hiển thị, ví dụ "uploads/tts-output". */
++  label(dir: string): string {
++    const rel = relative(this.uploadsRoot, dir);
++    if (!rel || rel.startsWith('..') || isAbsolute(rel)) return dir;
++    return `uploads/${rel.split(sep).join('/')}`;
++  }
++
++  /** Đường dẫn web của file ở folder 2, ví dụ "/uploads/audio/abc.mp3". Null nếu folder 2 nằm ngoài uploads. */
++  publicUrl(filename: string): string | null {
++    const rel = relative(this.uploadsRoot, this.folder2);
++    if (rel.startsWith('..') || isAbsolute(rel)) return null;
++    const folderPart = rel ? `${rel.split(sep).join('/')}/` : '';
++    return `/uploads/${folderPart}${filename}`;
++  }
++
++  async saveToFolder1(filename: string, data: Buffer): Promise<string> {
++    await mkdir(this.folder1, { recursive: true });
++    const target = join(this.folder1, filename);
++    await writeFile(target, data);
++    return target;
++  }
++
++  existsInFolder1(filename: string): boolean {
++    return existsSync(join(this.folder1, filename));
++  }
++
++  /** Chuyển (move) hoặc sao chép (copy) file từ folder 1 sang folder 2. */
++  async transfer(filename: string, mode: 'move' | 'copy'): Promise<{ from: string; to: string }> {
++    await mkdir(this.folder2, { recursive: true });
++    const from = join(this.folder1, filename);
++    const to = join(this.folder2, filename);
++
++    if (mode === 'copy') {
++      await copyFile(from, to);
++      return { from, to };
++    }
++
++    try {
++      await rename(from, to);
++    } catch (error) {
++      // Khác ổ đĩa hoặc volume Docker khác nhau: rename báo EXDEV, chuyển sang sao chép rồi xóa.
++      if ((error as NodeJS.ErrnoException).code !== 'EXDEV') throw error;
++      await copyFile(from, to);
++      await unlink(from);
++    }
++    return { from, to };
++  }
++
++  async list(dir: string): Promise<AudioFileInfo[]> {
++    if (!existsSync(dir)) return [];
++    const names = await readdir(dir);
++    const files: AudioFileInfo[] = [];
++    for (const name of names) {
++      if (name.startsWith('.')) continue;
++      const info = await stat(join(dir, name));
++      if (!info.isFile()) continue;
++      files.push({ filename: name, size: info.size, modifiedAt: info.mtime.toISOString() });
++    }
++    return files.sort((a, b) => a.filename.localeCompare(b.filename));
++  }
++}
+diff --git a/backend/src/tts/dto.ts b/backend/src/tts/dto.ts
+new file mode 100644
+index 0000000..20b40ca
+--- /dev/null
++++ b/backend/src/tts/dto.ts
+@@ -0,0 +1,27 @@
++/**
++ * ==============================================================================
++ * MODULE: TTS (TEXT-TO-SPEECH) -> AUDIO -> FOLDER 1 & FOLDER 2
++ * TẦNG: PRESENTATION LAYER (DTO kiểm tra dữ liệu đầu vào)
++ * ==============================================================================
++ */
++
++import { IsEnum, IsIn, IsOptional, IsString, MinLength } from 'class-validator';
++import { Language } from '@prisma/client';
++
++/** Yêu cầu sinh audio từ bản thuyết minh (Narration) của một POI. */
++export class GenerateTtsDto {
++  @IsString()
++  @MinLength(1)
++  poiId!: string;
++
++  @IsEnum(Language)
++  language!: Language;
++}
++
++/** Yêu cầu chuyển file audio từ folder 1 sang folder 2. */
++export class TransferAudioDto extends GenerateTtsDto {
++  /** move: chuyển hẳn (xóa ở folder 1). copy: sao chép (giữ lại ở folder 1). Mặc định move. */
++  @IsOptional()
++  @IsIn(['move', 'copy'])
++  mode?: 'move' | 'copy';
++}
+diff --git a/backend/src/tts/tts.controller.ts b/backend/src/tts/tts.controller.ts
+new file mode 100644
+index 0000000..8d9d49c
+--- /dev/null
++++ b/backend/src/tts/tts.controller.ts
+@@ -0,0 +1,39 @@
++/**
++ * ==============================================================================
++ * MODULE: TTS (TEXT-TO-SPEECH) -> AUDIO -> FOLDER 1 & FOLDER 2
++ * TẦNG: PRESENTATION LAYER (GIAO TIẾP HTTP & ĐỊNH TUYẾN API)
++ * ==============================================================================
++ * Vai trò:
++ * - Cung cấp các endpoint (bảo vệ bằng AdminKeyGuard, header 'x-admin-key'):
++ *   + POST /api/admin/tts/generate: Văn bản thuyết minh -> TTS -> file MP3 ở folder 1.
++ *   + POST /api/admin/tts/transfer: Chuyển file từ folder 1 sang folder 2, cập nhật audioUrl.
++ *   + GET  /api/admin/tts/files: Xem file đang có ở folder 1 và folder 2.
++ * - Điều phối sang: TtsService (Tầng Business Logic).
++ * ==============================================================================
++ */
++
++import { Body, Controller, Get, Post, UseGuards } from '@nestjs/common';
++import { AdminKeyGuard } from '../admin/admin-key.guard.js';
++import { GenerateTtsDto, TransferAudioDto } from './dto.js';
++import { TtsService } from './tts.service.js';
++
++@Controller('admin/tts')
++@UseGuards(AdminKeyGuard)
++export class TtsController {
++  constructor(private readonly tts: TtsService) {}
++
++  @Post('generate')
++  generate(@Body() dto: GenerateTtsDto) {
++    return this.tts.generate(dto);
++  }
++
++  @Post('transfer')
++  transfer(@Body() dto: TransferAudioDto) {
++    return this.tts.transfer(dto);
++  }
++
++  @Get('files')
++  files() {
++    return this.tts.list();
++  }
++}
+diff --git a/backend/src/tts/tts.module.ts b/backend/src/tts/tts.module.ts
+new file mode 100644
+index 0000000..513318f
+--- /dev/null
++++ b/backend/src/tts/tts.module.ts
+@@ -0,0 +1,14 @@
++import { Module } from '@nestjs/common';
++import { AdminKeyGuard } from '../admin/admin-key.guard.js';
++import { PoiModule } from '../poi/poi.module.js';
++import { AudioFolderStore } from './audio-folder.store.js';
++import { TtsController } from './tts.controller.js';
++import { TtsRepository } from './tts.repository.js';
++import { TtsService } from './tts.service.js';
++
++@Module({
++  imports: [PoiModule],
++  controllers: [TtsController],
++  providers: [TtsService, TtsRepository, AudioFolderStore, AdminKeyGuard],
++})
++export class TtsModule {}
+diff --git a/backend/src/tts/tts.repository.ts b/backend/src/tts/tts.repository.ts
+new file mode 100644
+index 0000000..649ac12
+--- /dev/null
++++ b/backend/src/tts/tts.repository.ts
+@@ -0,0 +1,47 @@
++/**
++ * ==============================================================================
++ * MODULE: TTS
++ * TẦNG: DATA ACCESS LAYER (TRUY VẤN CSDL QUA PRISMA)
++ * ==============================================================================
++ * Vai trò:
++ * - Đọc bản thuyết minh (Narration) để lấy văn bản cần đọc.
++ * - Cập nhật audioUrl của Narration sau khi audio được chuyển sang folder 2.
++ * - Ghi nhật ký kiểm toán (AuditEvent) cho 2 thao tác: sinh audio và chuyển audio.
++ * ==============================================================================
++ */
++
++import { Injectable } from '@nestjs/common';
++import type { Language } from '@prisma/client';
++import { PrismaService } from '../database/prisma.service.js';
++
++@Injectable()
++export class TtsRepository {
++  constructor(private readonly prisma: PrismaService) {}
++
++  findNarration(poiId: string, language: Language) {
++    return this.prisma.narration.findUnique({
++      where: { poiId_language: { poiId, language } },
++      select: { id: true, poiId: true, language: true, title: true, content: true, audioUrl: true },
++    });
++  }
++
++  setAudioUrl(poiId: string, language: Language, audioUrl: string) {
++    return this.prisma.narration.update({
++      where: { poiId_language: { poiId, language } },
++      data: { audioUrl },
++      select: { id: true, poiId: true, language: true, audioUrl: true },
++    });
++  }
++
++  recordAudit(action: 'TTS_GENERATE' | 'TTS_TRANSFER', entityId: string, metadata: Record<string, unknown>) {
++    return this.prisma.auditEvent.create({
++      data: {
++        action,
++        entityType: 'NARRATION',
++        entityId,
++        actor: 'admin',
++        metadata: JSON.stringify(metadata),
++      },
++    });
++  }
++}
+diff --git a/backend/src/tts/tts.service.ts b/backend/src/tts/tts.service.ts
+new file mode 100644
+index 0000000..66baf63
+--- /dev/null
++++ b/backend/src/tts/tts.service.ts
+@@ -0,0 +1,125 @@
++/**
++ * ==============================================================================
++ * MODULE: TTS (TEXT-TO-SPEECH) -> AUDIO -> FOLDER 1 & FOLDER 2
++ * TẦNG: BUSINESS LOGIC LAYER (LUẬT NGHIỆP VỤ)
++ * ==============================================================================
++ * Luồng xử lý:
++ *   1. generate: đọc văn bản Narration -> gọi TTS -> lưu file MP3 vào FOLDER 1.
++ *   2. transfer: chuyển (hoặc sao chép) file từ FOLDER 1 sang FOLDER 2
++ *                -> cập nhật Narration.audioUrl trỏ tới file ở FOLDER 2.
++ *   3. list: xem danh sách file đang có ở cả 2 thư mục.
++ * Dùng lại PoiService.generateTtsAudio (Google Translate TTS, tự tách câu <= 175 ký tự).
++ * ==============================================================================
++ */
++
++import { BadGatewayException, Injectable, NotFoundException, UnprocessableEntityException } from '@nestjs/common';
++import type { Language } from '@prisma/client';
++import { PoiService } from '../poi/poi.service.js';
++import { AudioFolderStore } from './audio-folder.store.js';
++import type { GenerateTtsDto, TransferAudioDto } from './dto.js';
++import { TtsRepository } from './tts.repository.js';
++
++/** Tên file an toàn: chỉ giữ chữ, số, dấu gạch ngang và gạch dưới. */
++export function buildAudioFilename(poiId: string, language: Language): string {
++  const safePoi = poiId.replace(/[^a-zA-Z0-9_-]/g, '_');
++  const safeLang = String(language).replace(/[^a-zA-Z0-9_-]/g, '_');
++  return `${safePoi}-${safeLang}.mp3`;
++}
++
++@Injectable()
++export class TtsService {
++  constructor(
++    private readonly poi: PoiService,
++    private readonly repository: TtsRepository,
++    private readonly store: AudioFolderStore,
++  ) {}
++
++  /** Bước 1: Text -> TTS -> file MP3 ở folder 1. */
++  async generate(dto: GenerateTtsDto) {
++    const narration = await this.repository.findNarration(dto.poiId, dto.language);
++    if (!narration) {
++      throw new NotFoundException(`Không có bản thuyết minh [${dto.language}] cho POI [${dto.poiId}].`);
++    }
++    const text = narration.content?.trim();
++    if (!text) {
++      throw new UnprocessableEntityException('Bản thuyết minh không có nội dung văn bản để chuyển thành giọng nói.');
++    }
++
++    const audio = await this.poi.generateTtsAudio(text, dto.language);
++    if (!audio || audio.length === 0) {
++      throw new BadGatewayException('Không thể tạo âm thanh từ máy chủ TTS. Kiểm tra kết nối mạng và thử lại.');
++    }
++
++    const filename = buildAudioFilename(dto.poiId, dto.language);
++    await this.store.saveToFolder1(filename, audio);
++
++    await this.repository.recordAudit('TTS_GENERATE', `${dto.poiId}-${dto.language}`, {
++      filename,
++      folder1: this.store.label(this.store.folder1),
++      size: audio.length,
++      textLength: text.length,
++    });
++
++    return {
++      poiId: dto.poiId,
++      language: dto.language,
++      filename,
++      size: audio.length,
++      textLength: text.length,
++      folder1: this.store.label(this.store.folder1),
++      saved: `${this.store.label(this.store.folder1)}/${filename}`,
++      nextStep: 'POST /api/admin/tts/transfer để chuyển file sang folder 2',
++    };
++  }
++
++  /** Bước 2: chuyển file từ folder 1 sang folder 2 rồi cập nhật audioUrl. */
++  async transfer(dto: TransferAudioDto) {
++    const narration = await this.repository.findNarration(dto.poiId, dto.language);
++    if (!narration) {
++      throw new NotFoundException(`Không có bản thuyết minh [${dto.language}] cho POI [${dto.poiId}].`);
++    }
++
++    const filename = buildAudioFilename(dto.poiId, dto.language);
++    if (!this.store.existsInFolder1(filename)) {
++      throw new NotFoundException(`Chưa có file [${filename}] ở folder 1. Hãy gọi POST /api/admin/tts/generate trước.`);
++    }
++
++    const mode = dto.mode ?? 'move';
++    await this.store.transfer(filename, mode);
++
++    const audioUrl = this.store.publicUrl(filename);
++    if (audioUrl) {
++      await this.repository.setAudioUrl(dto.poiId, dto.language, audioUrl);
++    }
++
++    await this.repository.recordAudit('TTS_TRANSFER', `${dto.poiId}-${dto.language}`, {
++      filename,
++      mode,
++      from: this.store.label(this.store.folder1),
++      to: this.store.label(this.store.folder2),
++      audioUrl,
++    });
++
++    return {
++      poiId: dto.poiId,
++      language: dto.language,
++      filename,
++      mode,
++      from: `${this.store.label(this.store.folder1)}/${filename}`,
++      to: `${this.store.label(this.store.folder2)}/${filename}`,
++      audioUrl,
++    };
++  }
++
++  /** Xem nhanh file đang có ở cả 2 thư mục (dùng để minh chứng khi demo). */
++  async list() {
++    const [files1, files2] = await Promise.all([
++      this.store.list(this.store.folder1),
++      this.store.list(this.store.folder2),
++    ]);
++    return {
++      folder1: { path: this.store.label(this.store.folder1), count: files1.length, files: files1 },
++      folder2: { path: this.store.label(this.store.folder2), count: files2.length, files: files2 },
++    };
++  }
++}
+diff --git a/backend/test/tts.controller.spec.ts b/backend/test/tts.controller.spec.ts
+new file mode 100644
+index 0000000..69cfe80
+--- /dev/null
++++ b/backend/test/tts.controller.spec.ts
+@@ -0,0 +1,91 @@
++import { mkdtempSync, existsSync, rmSync } from 'node:fs';
++import { tmpdir } from 'node:os';
++import { join } from 'node:path';
++import { ValidationPipe, type INestApplication } from '@nestjs/common';
++import { Test } from '@nestjs/testing';
++import request from 'supertest';
++import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
++import { PoiService } from '../src/poi/poi.service.js';
++import { AdminKeyGuard } from '../src/admin/admin-key.guard.js';
++import { AudioFolderStore } from '../src/tts/audio-folder.store.js';
++import { TtsController } from '../src/tts/tts.controller.js';
++import { TtsRepository } from '../src/tts/tts.repository.js';
++import { TtsService } from '../src/tts/tts.service.js';
++
++describe('TtsController (HTTP: guard, validation, Folder 1 -> Folder 2)', () => {
++  let app: INestApplication;
++  let root: string;
++  const key = { 'x-admin-key': 'local-admin-key-change-me' };
++
++  beforeAll(async () => {
++    root = mkdtempSync(join(tmpdir(), 'tts-http-'));
++    process.env.UPLOADS_DIR = join(root, 'uploads');
++
++    const moduleRef = await Test.createTestingModule({
++      controllers: [TtsController],
++      providers: [
++        TtsService,
++        AudioFolderStore,
++        AdminKeyGuard,
++        {
++          provide: TtsRepository,
++          useValue: {
++            findNarration: vi.fn().mockImplementation((poiId: string, language: string) =>
++              poiId === 'dinh-doc-lap'
++                ? Promise.resolve({ id: 'n1', poiId, language, title: 'Dinh', content: 'Xin chào du khách.', audioUrl: null })
++                : Promise.resolve(null),
++            ),
++            setAudioUrl: vi.fn().mockResolvedValue({}),
++            recordAudit: vi.fn().mockResolvedValue({}),
++          },
++        },
++        { provide: PoiService, useValue: { generateTtsAudio: vi.fn().mockResolvedValue(Buffer.from('mp3-bytes')) } },
++      ],
++    }).compile();
++
++    app = moduleRef.createNestApplication();
++    app.setGlobalPrefix('api');
++    app.useGlobalPipes(new ValidationPipe({ whitelist: true, transform: true }));
++    await app.init();
++  });
++
++  afterAll(async () => {
++    await app.close();
++    delete process.env.UPLOADS_DIR;
++    rmSync(root, { recursive: true, force: true });
++  });
++
++  it('từ chối 401 khi thiếu x-admin-key', async () => {
++    await request(app.getHttpServer()).post('/api/admin/tts/generate').send({ poiId: 'dinh-doc-lap', language: 'vi' }).expect(401);
++  });
++
++  it('từ chối 400 khi ngôn ngữ không hợp lệ', async () => {
++    await request(app.getHttpServer()).post('/api/admin/tts/generate').set(key).send({ poiId: 'dinh-doc-lap', language: 'xx' }).expect(400);
++  });
++
++  it('trả 404 khi POI không có bản thuyết minh', async () => {
++    await request(app.getHttpServer()).post('/api/admin/tts/generate').set(key).send({ poiId: 'khong-co', language: 'vi' }).expect(404);
++  });
++
++  it('chạy trọn luồng: generate -> folder 1, transfer -> folder 2, files để kiểm tra', async () => {
++    const server = app.getHttpServer();
++
++    const gen = await request(server).post('/api/admin/tts/generate').set(key).send({ poiId: 'dinh-doc-lap', language: 'vi' }).expect(201);
++    expect(gen.body.filename).toBe('dinh-doc-lap-vi.mp3');
++    expect(gen.body.folder1).toBe('uploads/tts-output');
++    expect(existsSync(join(root, 'uploads', 'tts-output', 'dinh-doc-lap-vi.mp3'))).toBe(true);
++
++    const before = await request(server).get('/api/admin/tts/files').set(key).expect(200);
++    expect(before.body.folder1.count).toBe(1);
++    expect(before.body.folder2.count).toBe(0);
++
++    const tr = await request(server).post('/api/admin/tts/transfer').set(key).send({ poiId: 'dinh-doc-lap', language: 'vi' }).expect(201);
++    expect(tr.body.audioUrl).toBe('/uploads/audio/dinh-doc-lap-vi.mp3');
++    expect(tr.body.from).toBe('uploads/tts-output/dinh-doc-lap-vi.mp3');
++    expect(tr.body.to).toBe('uploads/audio/dinh-doc-lap-vi.mp3');
++
++    const after = await request(server).get('/api/admin/tts/files').set(key).expect(200);
++    expect(after.body.folder1.count).toBe(0);
++    expect(after.body.folder2.files.map((f: { filename: string }) => f.filename)).toEqual(['dinh-doc-lap-vi.mp3']);
++  });
++});
+diff --git a/backend/test/tts.service.spec.ts b/backend/test/tts.service.spec.ts
+new file mode 100644
+index 0000000..b8516f8
+--- /dev/null
++++ b/backend/test/tts.service.spec.ts
+@@ -0,0 +1,120 @@
++import { mkdtempSync, existsSync, readFileSync, rmSync } from 'node:fs';
++import { mkdir, writeFile } from 'node:fs/promises';
++import { tmpdir } from 'node:os';
++import { join } from 'node:path';
++import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
++import { Language } from '@prisma/client';
++import { AudioFolderStore } from '../src/tts/audio-folder.store.js';
++import { buildAudioFilename, TtsService } from '../src/tts/tts.service.js';
++import type { TtsRepository } from '../src/tts/tts.repository.js';
++import type { PoiService } from '../src/poi/poi.service.js';
++
++describe('TtsService (Text -> TTS -> Audio -> Folder 1 & Folder 2)', () => {
++  let root: string;
++  let store: AudioFolderStore;
++
++  const narration = {
++    id: 'nar-1',
++    poiId: 'dinh-doc-lap',
++    language: Language.vi,
++    title: 'Dinh Độc Lập',
++    content: 'Dinh Độc Lập là nơi ghi dấu ngày thống nhất đất nước.',
++    audioUrl: null,
++  };
++  const fakeAudio = Buffer.from('ID3-fake-mp3-bytes');
++
++  function build(overrides: { narration?: typeof narration | null; audio?: Buffer } = {}) {
++    const repository = {
++      findNarration: vi.fn().mockResolvedValue(overrides.narration === undefined ? narration : overrides.narration),
++      setAudioUrl: vi.fn().mockResolvedValue({}),
++      recordAudit: vi.fn().mockResolvedValue({}),
++    };
++    const poi = { generateTtsAudio: vi.fn().mockResolvedValue(overrides.audio ?? fakeAudio) };
++    const service = new TtsService(poi as unknown as PoiService, repository as unknown as TtsRepository, store);
++    return { service, repository, poi };
++  }
++
++  beforeEach(() => {
++    root = mkdtempSync(join(tmpdir(), 'tts-test-'));
++    process.env.UPLOADS_DIR = join(root, 'uploads');
++    delete process.env.TTS_OUTPUT_DIR;
++    delete process.env.TTS_PUBLISH_DIR;
++    store = new AudioFolderStore();
++  });
++
++  afterEach(() => {
++    delete process.env.UPLOADS_DIR;
++    rmSync(root, { recursive: true, force: true });
++  });
++
++  it('generate: đọc văn bản Narration, gọi TTS và lưu file MP3 vào folder 1', async () => {
++    const { service, repository, poi } = build();
++    const result = await service.generate({ poiId: 'dinh-doc-lap', language: Language.vi });
++
++    expect(poi.generateTtsAudio).toHaveBeenCalledWith(narration.content, Language.vi);
++    expect(result.filename).toBe('dinh-doc-lap-vi.mp3');
++    expect(result.folder1).toBe('uploads/tts-output');
++    expect(existsSync(join(store.folder1, 'dinh-doc-lap-vi.mp3'))).toBe(true);
++    expect(readFileSync(join(store.folder1, 'dinh-doc-lap-vi.mp3'))).toEqual(fakeAudio);
++    expect(existsSync(join(store.folder2, 'dinh-doc-lap-vi.mp3'))).toBe(false);
++    expect(repository.recordAudit).toHaveBeenCalledWith('TTS_GENERATE', 'dinh-doc-lap-vi', expect.any(Object));
++  });
++
++  it('generate: báo 404 khi POI chưa có bản thuyết minh ngôn ngữ đó', async () => {
++    const { service, poi } = build({ narration: null });
++    await expect(service.generate({ poiId: 'khong-co', language: Language.ko })).rejects.toThrowError('Không có bản thuyết minh');
++    expect(poi.generateTtsAudio).not.toHaveBeenCalled();
++  });
++
++  it('generate: báo 502 khi máy chủ TTS không trả về âm thanh và không tạo file rỗng', async () => {
++    const { service } = build({ audio: Buffer.alloc(0) });
++    await expect(service.generate({ poiId: 'dinh-doc-lap', language: Language.vi })).rejects.toThrowError('Không thể tạo âm thanh');
++    expect(existsSync(join(store.folder1, 'dinh-doc-lap-vi.mp3'))).toBe(false);
++  });
++
++  it('transfer (move): chuyển file từ folder 1 sang folder 2 và cập nhật audioUrl', async () => {
++    const { service, repository } = build();
++    await service.generate({ poiId: 'dinh-doc-lap', language: Language.vi });
++    const result = await service.transfer({ poiId: 'dinh-doc-lap', language: Language.vi });
++
++    expect(result.mode).toBe('move');
++    expect(result.audioUrl).toBe('/uploads/audio/dinh-doc-lap-vi.mp3');
++    expect(existsSync(join(store.folder1, 'dinh-doc-lap-vi.mp3'))).toBe(false);
++    expect(readFileSync(join(store.folder2, 'dinh-doc-lap-vi.mp3'))).toEqual(fakeAudio);
++    expect(repository.setAudioUrl).toHaveBeenCalledWith('dinh-doc-lap', Language.vi, '/uploads/audio/dinh-doc-lap-vi.mp3');
++    expect(repository.recordAudit).toHaveBeenCalledWith('TTS_TRANSFER', 'dinh-doc-lap-vi', expect.any(Object));
++  });
++
++  it('transfer (copy): giữ lại file ở folder 1 và có thêm file ở folder 2', async () => {
++    const { service } = build();
++    await service.generate({ poiId: 'dinh-doc-lap', language: Language.vi });
++    await service.transfer({ poiId: 'dinh-doc-lap', language: Language.vi, mode: 'copy' });
++
++    expect(existsSync(join(store.folder1, 'dinh-doc-lap-vi.mp3'))).toBe(true);
++    expect(existsSync(join(store.folder2, 'dinh-doc-lap-vi.mp3'))).toBe(true);
++  });
++
++  it('transfer: báo 404 khi chưa sinh audio ở folder 1 và không đổi audioUrl', async () => {
++    const { service, repository } = build();
++    await expect(service.transfer({ poiId: 'dinh-doc-lap', language: Language.vi })).rejects.toThrowError('Chưa có file');
++    expect(repository.setAudioUrl).not.toHaveBeenCalled();
++  });
++
++  it('list: liệt kê file đang có ở cả folder 1 và folder 2', async () => {
++    const { service } = build();
++    await mkdir(store.folder2, { recursive: true });
++    await writeFile(join(store.folder2, 'sample.mp3'), 'x');
++    await service.generate({ poiId: 'dinh-doc-lap', language: Language.vi });
++
++    const result = await service.list();
++    expect(result.folder1.path).toBe('uploads/tts-output');
++    expect(result.folder1.files.map((f) => f.filename)).toEqual(['dinh-doc-lap-vi.mp3']);
++    expect(result.folder2.path).toBe('uploads/audio');
++    expect(result.folder2.files.map((f) => f.filename)).toEqual(['sample.mp3']);
++  });
++
++  it('buildAudioFilename: loại ký tự nguy hiểm khỏi tên file', () => {
++    expect(buildAudioFilename('../etc/passwd', Language.en)).toBe('___etc_passwd-en.mp3');
++    expect(buildAudioFilename('dinh-doc-lap', Language.zh_TW)).toBe('dinh-doc-lap-zh_TW.mp3');
++  });
++});
+diff --git a/docs/tts-audio-pipeline.md b/docs/tts-audio-pipeline.md
+new file mode 100644
+index 0000000..57475dd
+--- /dev/null
++++ b/docs/tts-audio-pipeline.md
+@@ -0,0 +1,52 @@
++# Text-to-Speech → Audio → Folder 1 & Folder 2
++
++Chức năng: lấy văn bản thuyết minh của một POI, đọc thành file MP3 bằng TTS, lưu vào **folder 1**, sau đó chuyển file sang **folder 2** và cập nhật đường dẫn audio của bản thuyết minh.
++
++## Hai thư mục
++| Thư mục | Mặc định | Biến môi trường đổi đường dẫn | Vai trò |
++|---|---|---|---|
++| Folder 1 | `backend/uploads/tts-output` | `TTS_OUTPUT_DIR` | Nơi lưu file vừa sinh từ TTS |
++| Folder 2 | `backend/uploads/audio` | `TTS_PUBLISH_DIR` | Thư mục web phát audio (`/uploads/audio/...`) |
++
++Muốn đổi tên hoặc vị trí hai thư mục thì đặt biến môi trường, không cần sửa code. Cả hai thư mục nằm trong `backend/uploads`, đã được Docker mount ra máy thật (`./backend/uploads:/app/uploads`).
++
++## Luồng xử lý
++```mermaid
++flowchart LR
++  A[Narration.content<br/>văn bản thuyết minh] --> B[TTS<br/>PoiService.generateTtsAudio]
++  B --> C[(Folder 1<br/>uploads/tts-output)]
++  C -->|transfer: move hoặc copy| D[(Folder 2<br/>uploads/audio)]
++  D --> E[Narration.audioUrl<br/>/uploads/audio/ten-file.mp3]
++```
++
++## API (cần header `x-admin-key`)
++| Endpoint | Việc làm |
++|---|---|
++| `POST /api/admin/tts/generate` | Đọc `Narration`, gọi TTS, lưu `poiId-language.mp3` vào folder 1 |
++| `POST /api/admin/tts/transfer` | Chuyển file từ folder 1 sang folder 2 (`mode`: `move` mặc định, hoặc `copy`), cập nhật `audioUrl` |
++| `GET /api/admin/tts/files` | Xem file đang có ở folder 1 và folder 2 |
++
++Body của `generate` và `transfer`: `{"poiId": "dinh-doc-lap", "language": "vi"}`.
++
++## Demo bằng curl
++```bash
++KEY="local-admin-key-change-me"
++curl -X POST http://localhost:3000/api/admin/tts/generate -H "x-admin-key: $KEY" -H "Content-Type: application/json" -d '{"poiId":"dinh-doc-lap","language":"vi"}'
++curl http://localhost:3000/api/admin/tts/files -H "x-admin-key: $KEY"
++curl -X POST http://localhost:3000/api/admin/tts/transfer -H "x-admin-key: $KEY" -H "Content-Type: application/json" -d '{"poiId":"dinh-doc-lap","language":"vi"}'
++curl http://localhost:3000/api/admin/tts/files -H "x-admin-key: $KEY"
++```
++Sau `generate`, file nằm ở folder 1. Sau `transfer`, file ở folder 2 và mở được tại `http://localhost:8080/uploads/audio/dinh-doc-lap-vi.mp3`.
++
++## Vị trí trong kiến trúc 3 lớp (`backend/src/tts/`)
++| Tầng | File | Việc |
++|---|---|---|
++| Presentation | `tts.controller.ts`, `dto.ts` | Định tuyến, kiểm tra đầu vào, bảo vệ bằng `AdminKeyGuard` |
++| Business Logic | `tts.service.ts` | Luồng generate, transfer, list; dùng lại `PoiService.generateTtsAudio` |
++| Data Access | `tts.repository.ts`, `audio-folder.store.ts` | Prisma (đọc Narration, cập nhật `audioUrl`, ghi `AuditEvent`) và thao tác file ở hai thư mục |
++
++Test: `backend/test/tts.service.spec.ts` (8 test), `backend/test/tts.controller.spec.ts` (4 test, gọi HTTP thật).
++
++## Lưu ý
++- TTS dùng endpoint Google Translate TTS đang có trong repo, không cần khóa nhưng cần mạng. Mất mạng thì `generate` trả 502, không tạo file rỗng.
++- Mỗi lần gọi TTS tách văn bản thành các đoạn tối đa 175 ký tự và nối lại; `PoiService` giới hạn 15 đoạn cho mỗi lần, nên bản thuyết minh quá dài sẽ bị cắt phần cuối.

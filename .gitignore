@@ -39,4 +39,8 @@ backend/uploads/*
 !backend/uploads/audio/
 backend/uploads/audio/*
 !backend/uploads/audio/.gitkeep
+!backend/uploads/audio-v2/
+backend/uploads/audio-v2/*
+!backend/uploads/audio-v2/.gitkeep
+!backend/uploads/audio-v2/dinh-doc-lap-vi.mp3
 

@@ -27,6 +27,7 @@ services:
       ADMIN_API_KEY: local-admin-key-change-me
       PORT: 3000
       SEED_ON_START: "true"
+      AUDIO_UPLOAD_SUBDIR: audio-v2
       SERVER_LAN_IP: ${SERVER_LAN_IP:-192.168.1.6}
       GEMINI_API_KEY: ${GEMINI_API_KEY:-}
     ports:
