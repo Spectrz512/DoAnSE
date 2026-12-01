@@ -3176,18 +3176,23 @@ window.focusOnHotspot = focusOnHotspot;
 // du khach online
 function renderLivePresenceData(exactCount, liveMetrics) {
   const visitors = getActiveVisitorsCombined();
-  const totalCount = typeof exactCount === 'number' ? exactCount : visitors.length;
-
+  const resolvedMetrics = (liveMetrics && typeof liveMetrics === 'object') ? liveMetrics : null;
+  const hasServerMetrics = Boolean(resolvedMetrics && typeof resolvedMetrics.onlineVisitors === 'number');
   const rawOnline = hasServerMetrics
-    ? latestLiveMetrics.onlineVisitors
+    ? resolvedMetrics.onlineVisitors
     : (typeof exactCount === 'number' ? exactCount : visitors.length);
   const totalCount = Math.max(0, Number(rawOnline) || 0);
 
-  const speakingCount = liveMetrics && typeof liveMetrics.speakingCount === 'number'
-    ? liveMetrics.speakingCount
+  // 1. Header & KPI
+  document.getElementById('headerVisitorCount').textContent = totalCount;
+  document.getElementById('radarTotalActive').textContent = totalCount;
+  document.getElementById('rosterCountBadge').textContent = `${totalCount} người`;
+
+  const speakingCount = resolvedMetrics && typeof resolvedMetrics.speakingCount === 'number'
+    ? resolvedMetrics.speakingCount
     : visitors.filter(v => v.isSpeaking).length;
-  const walkingCount = liveMetrics && typeof liveMetrics.walkingCount === 'number'
-    ? liveMetrics.walkingCount
+  const walkingCount = resolvedMetrics && typeof resolvedMetrics.walkingCount === 'number'
+    ? resolvedMetrics.walkingCount
     : Math.max(0, totalCount - speakingCount);
   document.getElementById('radarSpeakingCount').textContent = `${speakingCount} người`;
   document.getElementById('radarWalkingCount').textContent = `${walkingCount} người`;
@@ -3218,7 +3223,7 @@ function renderLivePresenceData(exactCount, liveMetrics) {
   });
 
   // Tìm top hotspot (ưu tiên hottestPoi từ nguồn chuẩn Backend)
-  const serverHotspot = latestLiveMetrics && latestLiveMetrics.hottestPoi;
+  const serverHotspot = resolvedMetrics && resolvedMetrics.hottestPoi;
   let topHotspotName = '';
   let maxHotspotCount = 0;
 

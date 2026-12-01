@@ -362,19 +362,26 @@ export class ListeningRepository {
     });
   }
 
-  async markLeave(visitorId: string) {
+  /**
+   * Đóng toàn bộ phiên nghe đang mở (PREPARING / PLAYING) của một du khách.
+   */
+  async closeActiveSessionsForVisitor(visitorId: string) {
     const now = new Date();
-    await this.prisma.listeningSession.updateMany({
+    return this.prisma.listeningSession.updateMany({
       where: {
         visitorId,
         status: { in: [ListeningStatus.PREPARING, ListeningStatus.PLAYING] },
       },
       data: {
-        status: ListeningStatus.COMPLETED,
+        status: ListeningStatus.PAUSED,
         endedAt: now,
         lastHeartbeatAt: now,
       },
     });
+  }
+
+  async markLeave(visitorId: string) {
+    await this.closeActiveSessionsForVisitor(visitorId);
     try {
       return await this.prisma.visitorSession.update({
         where: { visitorId },
