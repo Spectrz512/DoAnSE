@@ -141,23 +141,28 @@
           headers
         });
       } catch (networkErr) {
-        // Fallback thông minh 2 chiều giữa Nginx /api và http://${host}:3000/api
-        if (typeof window !== 'undefined' && window.location.protocol !== 'file:') {
+        // Fallback thông minh 2 chiều giữa Nginx /api và http://${host}:3000/api (chỉ áp dụng khi chạy HTTP nội bộ, tránh mixed-content trên HTTPS / Tunnel)
+        if (typeof window !== 'undefined' && window.location.protocol === 'http:') {
           const host = window.location.hostname || 'localhost';
-          const isDirect3000 = state.baseUrl.includes(':3000');
-          const fallbackBase = isDirect3000 ? '/api' : `http://${host}:3000/api`;
+          const isTunnel = host.includes('trycloudflare.com') || host.includes('ngrok') || host.includes('loca.lt');
+          if (!isTunnel) {
+            const isDirect3000 = state.baseUrl.includes(':3000');
+            const fallbackBase = isDirect3000 ? '/api' : `http://${host}:3000/api`;
 
-          if (fallbackBase !== state.baseUrl) {
-            try {
-              const fallbackUrl = `${fallbackBase}${cleanEndpoint}`;
-              response = await fetch(fallbackUrl, {
-                ...options,
-                signal: controller.signal,
-                headers
-              });
-              state.baseUrl = fallbackBase;
-              console.log(`[ApiClient] Fallback kết nối thành công: ${state.baseUrl}`);
-            } catch (_) {
+            if (fallbackBase !== state.baseUrl) {
+              try {
+                const fallbackUrl = `${fallbackBase}${cleanEndpoint}`;
+                response = await fetch(fallbackUrl, {
+                  ...options,
+                  signal: controller.signal,
+                  headers
+                });
+                state.baseUrl = fallbackBase;
+                console.log(`[ApiClient] Fallback kết nối thành công: ${state.baseUrl}`);
+              } catch (_) {
+                throw networkErr;
+              }
+            } else {
               throw networkErr;
             }
           } else {
@@ -849,6 +854,18 @@
     }
   }
 
+  async function fetchAdminLive(adminKey = 'local-admin-key-change-me') {
+    try {
+      const data = await safeFetch('/admin/live', {
+        method: 'GET',
+        headers: { 'x-admin-key': adminKey }
+      });
+      return { ok: true, live: data };
+    } catch (err) {
+      return { ok: false, error: err.message };
+    }
+  }
+
   async function fetchAuditEvents(adminKey = 'local-admin-key-change-me') {
     try {
       const data = await safeFetch('/admin/audit-events', {
@@ -1011,6 +1028,7 @@
     verifyDailyQr,
     // Admin & Simulation Methods
     fetchAdminStats,
+    fetchAdminLive,
     fetchAccessStats,
     simulateDoubleEvents,
     fetchAuditEvents,

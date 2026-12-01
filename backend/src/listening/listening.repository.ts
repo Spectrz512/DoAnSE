@@ -78,26 +78,8 @@ export class ListeningRepository {
   }
 
   /**
-   * Đóng toàn bộ các phiên nghe đang mở (PLAYING / PREPARING) của một visitorId.
-   * Đảm bảo mỗi du khách tại một thời điểm chỉ có tối đa 1 phiên đang hoạt động.
-   */
-  async closeActiveSessionsForVisitor(visitorId: string, now: Date = new Date()) {
-    return this.prisma.listeningSession.updateMany({
-      where: {
-        visitorId,
-        status: { in: [ListeningStatus.PREPARING, ListeningStatus.PLAYING] },
-      },
-      data: {
-        status: ListeningStatus.PAUSED,
-        endedAt: now,
-        lastHeartbeatAt: now,
-      },
-    });
-  }
-
-  /**
-   * Khởi tạo phiên nghe trực tiếp (ListeningSession).
-   * Luôn đóng toàn bộ phiên cũ đang mở của cùng visitorId trước khi tạo phiên mới.
+   * Khởi tạo hoặc cập nhật phiên nghe trực tiếp (ListeningSession)
+   * và đồng thời đồng bộ trạng thái hoạt động vào VisitorSession.
    */
   async startSession(data: {
     visitorId: string;
@@ -107,20 +89,62 @@ export class ListeningRepository {
     status?: ListeningStatus;
   }) {
     const now = new Date();
-    await this.closeActiveSessionsForVisitor(data.visitorId, now);
+    const effectiveStatus = data.status ?? ListeningStatus.PLAYING;
+    const isSpeaking = effectiveStatus === ListeningStatus.PLAYING;
 
-    return this.prisma.listeningSession.create({
-      data: {
+    const existing = await this.prisma.listeningSession.findFirst({
+      where: {
         visitorId: data.visitorId,
         poiId: data.poiId,
-        language: data.language,
-        mode: data.mode ?? ListeningMode.AUTO,
-        status: data.status ?? ListeningStatus.PLAYING,
-        startedAt: now,
-        lastHeartbeatAt: now,
+        status: { in: [ListeningStatus.PREPARING, ListeningStatus.PLAYING] },
       },
-      include: { poi: { select: { id: true, name: true } } },
     });
+
+    const session = existing
+      ? await this.prisma.listeningSession.update({
+          where: { id: existing.id },
+          data: {
+            language: data.language,
+            mode: data.mode ?? existing.mode,
+            status: effectiveStatus,
+            lastHeartbeatAt: now,
+          },
+          include: { poi: { select: { id: true, name: true } } },
+        })
+      : await this.prisma.listeningSession.create({
+          data: {
+            visitorId: data.visitorId,
+            poiId: data.poiId,
+            language: data.language,
+            mode: data.mode ?? ListeningMode.AUTO,
+            status: effectiveStatus,
+            startedAt: now,
+            lastHeartbeatAt: now,
+          },
+          include: { poi: { select: { id: true, name: true } } },
+        });
+
+    await this.prisma.visitorSession.upsert({
+      where: { visitorId: data.visitorId },
+      create: {
+        visitorId: data.visitorId,
+        language: data.language,
+        lastActivePoiId: data.poiId,
+        isSpeaking,
+        connectedAt: now,
+        lastSeenAt: now,
+        isActive: true,
+      },
+      update: {
+        language: data.language,
+        lastActivePoiId: data.poiId,
+        isSpeaking,
+        lastSeenAt: now,
+        isActive: true,
+      },
+    });
+
+    return session;
   }
 
   /**
@@ -145,7 +169,7 @@ export class ListeningRepository {
 
     if (!session) return null;
 
-    return this.prisma.listeningSession.update({
+    const updated = await this.prisma.listeningSession.update({
       where: { id: session.id },
       data: {
         lastHeartbeatAt: now,
@@ -155,6 +179,27 @@ export class ListeningRepository {
       },
       include: { poi: { select: { id: true, name: true } } },
     });
+
+    await this.prisma.visitorSession.upsert({
+      where: { visitorId: data.visitorId },
+      create: {
+        visitorId: data.visitorId,
+        language: updated.language,
+        lastActivePoiId: data.poiId,
+        isSpeaking: updated.status === ListeningStatus.PLAYING,
+        connectedAt: now,
+        lastSeenAt: now,
+        isActive: true,
+      },
+      update: {
+        lastActivePoiId: data.poiId,
+        isSpeaking: updated.status === ListeningStatus.PLAYING,
+        lastSeenAt: now,
+        isActive: true,
+      },
+    });
+
+    return updated;
   }
 
   /**
@@ -192,6 +237,14 @@ export class ListeningRepository {
         },
       });
     }
+
+    await this.prisma.visitorSession.updateMany({
+      where: { visitorId: data.visitorId },
+      data: {
+        isSpeaking: false,
+        lastSeenAt: now,
+      },
+    });
 
     // Ghi nhận sự kiện nghe chính thức
     return this.create({
@@ -311,9 +364,17 @@ export class ListeningRepository {
 
   async markLeave(visitorId: string) {
     const now = new Date();
-    // Đồng thời đóng toàn bộ ListeningSession đang mở của visitorId này
-    await this.closeActiveSessionsForVisitor(visitorId, now).catch(() => null);
-
+    await this.prisma.listeningSession.updateMany({
+      where: {
+        visitorId,
+        status: { in: [ListeningStatus.PREPARING, ListeningStatus.PLAYING] },
+      },
+      data: {
+        status: ListeningStatus.COMPLETED,
+        endedAt: now,
+        lastHeartbeatAt: now,
+      },
+    });
     try {
       return await this.prisma.visitorSession.update({
         where: { visitorId },

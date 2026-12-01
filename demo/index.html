@@ -6383,6 +6383,10 @@ window.toggleCurrentVisited = toggleCurrentVisited;
    9. PHÁT ÂM THANH (AUDIO UPLOAD & WEB SPEECH TTS + LISTENING EVENT)
 ══════════════════════════════════════════════════════════════ */
 let currentAudioEl = null;
+let activePlaybackSeq = 0;
+let activeSessionPromise = Promise.resolve();
+let preparingPoiId = null;
+let playbackStartedAtMs = 0;
 
 function stopActiveAudioPlayback() {
   if (window.speechSynthesis) {
@@ -6397,6 +6401,21 @@ function stopActiveAudioPlayback() {
   }
 }
 
+function finalizeActiveListeningSession(poiId, status = 'COMPLETED', errorMessage) {
+  if (!poiId || typeof ApiClient === 'undefined' || !ApiClient.endListeningSession) return;
+  const elapsedSec = playbackStartedAtMs ? Math.max(1, Math.round((Date.now() - playbackStartedAtMs) / 1000)) : 0;
+  playbackStartedAtMs = 0;
+  activeSessionPromise = activeSessionPromise.then(() =>
+    ApiClient.endListeningSession({
+      visitorId: myVisitorId,
+      poiId,
+      durationSeconds: elapsedSec,
+      status,
+      ...(errorMessage ? { errorMessage } : {})
+    }).catch(() => {})
+  );
+}
+
 function speak(id, manual = false) {
   unlockMobileAudio();
   if (window.speechSynthesis && speechSynthesis.paused) {
@@ -6407,13 +6426,18 @@ function speak(id, manual = false) {
 
   // Nếu đang phát chính POI này và bấm nút thì chuyển sang tạm dừng
   if (isSpeaking && currentPlayingId === id && manual) {
+    activePlaybackSeq++;
+    const pausedPoiId = currentPlayingId;
     stopActiveAudioPlayback();
     isSpeaking = false;
     currentPlayingId = null;
+    preparingPoiId = null;
+    finalizeActiveListeningSession(pausedPoiId, 'COMPLETED');
     $('playPauseBtn').textContent = '▶';
     if ($('walkGiantBtnIcon')) $('walkGiantBtnIcon').textContent = '▶';
     $('playerSubStatus').textContent = 'Đã tạm dừng';
     status(`⏸ Đã tạm dừng: ${p.name}`);
+    broadcastVisitorPresence();
     render();
     return;
   }
@@ -6425,16 +6449,45 @@ function speak(id, manual = false) {
     return;
   }
 
+  const prevPoiId = currentPlayingId || preparingPoiId;
+  activePlaybackSeq++;
+  const seq = activePlaybackSeq;
   stopActiveAudioPlayback();
+  if (prevPoiId && prevPoiId !== p.id) {
+    finalizeActiveListeningSession(prevPoiId, 'COMPLETED');
+  }
+  isSpeaking = false;
+  currentPlayingId = null;
+  preparingPoiId = p.id;
+  playbackStartedAtMs = 0;
+
   const lang = $('lang').value || 'vi';
+  const sessionMode = manual ? 'MANUAL' : 'AUTO';
   const textArr = (p.text && (p.text[lang] || p.text.vi)) || [p.name, p.description || ''];
   const contentToSpeak = textArr[1] || textArr[0];
   const t = UI_STRINGS[lang] || UI_STRINGS.vi;
   const locTitle = textArr[0];
 
+  // Ghi nhận ngay trạng thái PREPARING khi bắt đầu chuẩn bị tải audio (MP3 / Cloud TTS / Web Speech)
+  if (typeof ApiClient !== 'undefined' && ApiClient.startListeningSession) {
+    activeSessionPromise = activeSessionPromise.then(() => {
+      if (seq !== activePlaybackSeq) return;
+      return ApiClient.startListeningSession({
+        visitorId: myVisitorId,
+        poiId: p.id,
+        language: lang,
+        mode: sessionMode,
+        status: 'PREPARING'
+      }).catch(() => {});
+    });
+  }
+
   const onPlaybackStart = () => {
+    if (seq !== activePlaybackSeq) return;
     isSpeaking = true;
     currentPlayingId = p.id;
+    preparingPoiId = null;
+    playbackStartedAtMs = Date.now();
     $('playerTitle').textContent = locTitle;
     $('playerSubStatus').textContent = manual ? (t.playerManual || 'Đang phát thủ công') : (t.playerAuto || 'Tự động phát qua GPS');
     $('playPauseBtn').textContent = '⏸';
@@ -6451,20 +6504,31 @@ function speak(id, manual = false) {
     simulateProgress(p.duration || 6);
 
     if (typeof ApiClient !== 'undefined' && ApiClient.startListeningSession) {
-      ApiClient.startListeningSession({
-        visitorId: myVisitorId,
-        poiId: p.id,
-        language: lang,
-        status: 'PLAYING'
-      }).catch(() => {});
+      activeSessionPromise = activeSessionPromise.then(() => {
+        if (seq !== activePlaybackSeq) return;
+        return ApiClient.startListeningSession({
+          visitorId: myVisitorId,
+          poiId: p.id,
+          language: lang,
+          mode: sessionMode,
+          status: 'PLAYING'
+        }).catch(() => {});
+      });
     }
 
+    broadcastVisitorPresence();
     render();
   };
 
   const onPlaybackEnd = () => {
+    if (seq !== activePlaybackSeq) return;
+    const elapsedSec = playbackStartedAtMs
+      ? Math.max(1, Math.round((Date.now() - playbackStartedAtMs) / 1000))
+      : Math.round((p.duration || 2) * 60);
     isSpeaking = false;
     currentPlayingId = null;
+    preparingPoiId = null;
+    playbackStartedAtMs = 0;
     currentAudioEl = null;
     $('playPauseBtn').textContent = '▶';
     if ($('walkGiantBtnIcon')) $('walkGiantBtnIcon').textContent = '▶';
@@ -6478,14 +6542,17 @@ function speak(id, manual = false) {
     }
 
     if (typeof ApiClient !== 'undefined' && ApiClient.endListeningSession) {
-      ApiClient.endListeningSession({
-        visitorId: myVisitorId,
-        poiId: p.id,
-        durationSeconds: Math.round((p.duration || 2) * 60),
-        status: 'COMPLETED'
-      }).catch(() => {});
+      activeSessionPromise = activeSessionPromise.then(() =>
+        ApiClient.endListeningSession({
+          visitorId: myVisitorId,
+          poiId: p.id,
+          durationSeconds: elapsedSec,
+          status: 'COMPLETED'
+        }).catch(() => {})
+      );
     }
 
+    broadcastVisitorPresence();
     setTimeout(() => {
       $('narrationFill').style.width = '0%';
       updateWaveformProgress(0);
@@ -6495,26 +6562,34 @@ function speak(id, manual = false) {
   };
 
   const onPlaybackError = (errMsg) => {
+    if (seq !== activePlaybackSeq) return;
     isSpeaking = false;
     currentPlayingId = null;
+    preparingPoiId = null;
+    playbackStartedAtMs = 0;
     currentAudioEl = null;
     $('playPauseBtn').textContent = '▶';
     if ($('walkGiantBtnIcon')) $('walkGiantBtnIcon').textContent = '▶';
     $('playerSubStatus').textContent = 'Lỗi phát âm thanh';
 
     if (typeof ApiClient !== 'undefined' && ApiClient.endListeningSession) {
-      ApiClient.endListeningSession({
-        visitorId: myVisitorId,
-        poiId: p.id,
-        durationSeconds: 0,
-        status: 'ERROR',
-        errorMessage: errMsg || 'Lỗi phát âm thanh'
-      }).catch(() => {});
+      activeSessionPromise = activeSessionPromise.then(() =>
+        ApiClient.endListeningSession({
+          visitorId: myVisitorId,
+          poiId: p.id,
+          durationSeconds: 0,
+          status: 'ERROR',
+          errorMessage: errMsg || 'Lỗi phát âm thanh'
+        }).catch(() => {})
+      );
     }
+    broadcastVisitorPresence();
   };
 
   const startSpeechSynthesis = () => {
+    if (seq !== activePlaybackSeq) return;
     if (!window.SpeechSynthesisUtterance) {
+      onPlaybackError('Trình duyệt không hỗ trợ phát giọng nói SpeechSynthesis');
       toast('Trình duyệt không hỗ trợ phát giọng nói SpeechSynthesis', '⚠️');
       return;
     }
@@ -6542,6 +6617,7 @@ function speak(id, manual = false) {
   };
 
   const tryBackendTtsOrSpeech = () => {
+    if (seq !== activePlaybackSeq) return;
     const selVal = $('voiceSelect') ? $('voiceSelect').value : '';
     const matched = getVoicesForLanguage(lang);
 
@@ -6553,7 +6629,9 @@ function speak(id, manual = false) {
 
     // Nếu để mặc định (AI Cloud / Natural) hoặc không có giọng nội bộ (lo, km, fil...)
     // Ưu tiên phát luồng âm thanh Google Cloud TTS Stream mượt mà từ Backend
-    const baseUrl = (typeof ApiClient !== 'undefined' && ApiClient.DEFAULT_CONFIG && ApiClient.DEFAULT_CONFIG.baseUrl) ? ApiClient.DEFAULT_CONFIG.baseUrl : '/api';
+    const baseUrl = (typeof ApiClient !== 'undefined' && ApiClient.getState && ApiClient.getState().baseUrl)
+      || (typeof ApiClient !== 'undefined' && ApiClient.DEFAULT_CONFIG && ApiClient.DEFAULT_CONFIG.baseUrl)
+      || '/api';
     const proxyTtsUrl = `${baseUrl}/pois/tts?lang=${encodeURIComponent(lang)}&text=${encodeURIComponent(contentToSpeak)}`;
 
     const audioEl = new Audio(proxyTtsUrl);
@@ -6562,11 +6640,13 @@ function speak(id, manual = false) {
     audioEl.onplay = onPlaybackStart;
     audioEl.onended = onPlaybackEnd;
     audioEl.onerror = () => {
+      if (seq !== activePlaybackSeq) return;
       // Fallback về SpeechSynthesis nếu mất mạng hoặc Backend offline
       currentAudioEl = null;
       startSpeechSynthesis();
     };
     audioEl.play().catch(() => {
+      if (seq !== activePlaybackSeq) return;
       currentAudioEl = null;
       startSpeechSynthesis();
     });
@@ -6595,8 +6675,11 @@ function speak(id, manual = false) {
 
   const uploadedAudioUrl = p.audioUrls && p.audioUrls[lang];
   if (uploadedAudioUrl) {
-    const resolvedUrl = (uploadedAudioUrl.startsWith('/') && typeof base === 'string' && base)
-      ? base.replace(/\/api\/?$/, '') + uploadedAudioUrl
+    const apiBase = (typeof ApiClient !== 'undefined' && ApiClient.getState && ApiClient.getState().baseUrl)
+      || API_BASE_URL
+      || '/api';
+    const resolvedUrl = uploadedAudioUrl.startsWith('/')
+      ? apiBase.replace(/\/api\/?$/, '') + uploadedAudioUrl
       : uploadedAudioUrl;
     const audioEl = new Audio(resolvedUrl);
     audioEl.playbackRate = currentPlaybackRate;
@@ -6604,10 +6687,12 @@ function speak(id, manual = false) {
     audioEl.onplay = onPlaybackStart;
     audioEl.onended = onPlaybackEnd;
     audioEl.onerror = () => {
+      if (seq !== activePlaybackSeq) return;
       currentAudioEl = null;
       tryBackendTtsOrSpeech();
     };
     audioEl.play().catch(() => {
+      if (seq !== activePlaybackSeq) return;
       currentAudioEl = null;
       tryBackendTtsOrSpeech();
     });
@@ -6621,11 +6706,17 @@ window.speak = speak;
 
 function togglePlayPause() {
   if (isSpeaking) {
+    activePlaybackSeq++;
+    const pausedPoiId = currentPlayingId || preparingPoiId;
     stopActiveAudioPlayback();
     isSpeaking = false;
+    currentPlayingId = null;
+    preparingPoiId = null;
+    finalizeActiveListeningSession(pausedPoiId, 'COMPLETED');
     $('playPauseBtn').textContent = '▶';
     if ($('walkGiantBtnIcon')) $('walkGiantBtnIcon').textContent = '▶';
     $('playerSubStatus').textContent = 'Đã tạm dừng';
+    broadcastVisitorPresence();
     render();
   } else {
     const targetId = currentPlayingId || (tour.length ? tour[0] : (pois.find(x => x.id === 'dinh-doc-lap')?.id || pois[0]?.id));
@@ -7733,14 +7824,23 @@ window.sendAiChatMessage = sendAiChatMessage;
 
 /* ─── Real-Time Visitor Presence Telemetry (Định vị & Trạng thái du khách gửi về Admin) ─── */
 // Sử dụng sessionStorage để mỗi Tab / Thiết bị duyệt web độc lập có một visitorId riêng biệt
-const myVisitorId = sessionStorage.getItem('tmtd-my-visitor-id') || ('VIS-' + Math.floor(1000 + Math.random() * 9000));
-sessionStorage.setItem('tmtd-my-visitor-id', myVisitorId);
+const myVisitorId = (() => {
+  try {
+    const existing = sessionStorage.getItem('tmtd-my-visitor-id');
+    if (existing) return existing;
+    const created = 'VIS-' + Math.floor(1000 + Math.random() * 9000);
+    sessionStorage.setItem('tmtd-my-visitor-id', created);
+    return created;
+  } catch {
+    return 'VIS-' + Math.floor(1000 + Math.random() * 9000);
+  }
+})();
 
 let qrSessionLocked = false;
 
 function broadcastVisitorPresence() {
   if (qrSessionLocked) return;
-  const curPoi = pois.find(p => p.id === currentPlayingId) || pois.find(p => position && dist(position.lat, position.lng, p.lat, p.lng) <= p.radius);
+  const curPoi = pois.find(p => p.id === (currentPlayingId || preparingPoiId)) || pois.find(p => position && dist(position.lat, position.lng, p.lat, p.lng) <= p.radius);
   const curLang = $('lang') ? $('lang').value : 'vi';
   const curPass = localStorage.getItem('tmtd-access-pass') || '';
   
@@ -7758,6 +7858,17 @@ function broadcastVisitorPresence() {
   // Gửi heartbeat thực tế tới máy chủ Backend API
   if (typeof ApiClient !== 'undefined' && ApiClient.sendHeartbeat) {
     ApiClient.sendHeartbeat(presence).catch(() => {});
+  }
+
+  // Duy trì nhịp tim cho ListeningSession đang phát nếu đang thuyết minh
+  if (isSpeaking && currentPlayingId && typeof ApiClient !== 'undefined' && ApiClient.updateListeningSession) {
+    const elapsedSec = playbackStartedAtMs ? Math.max(0, Math.round((Date.now() - playbackStartedAtMs) / 1000)) : 0;
+    ApiClient.updateListeningSession({
+      visitorId: myVisitorId,
+      poiId: currentPlayingId,
+      durationSeconds: elapsedSec,
+      status: 'PLAYING'
+    }).catch(() => {});
   }
 
   // Đồng bộ qua BroadcastChannel cho tab Admin cùng trình duyệt

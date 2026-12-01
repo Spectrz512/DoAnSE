@@ -44,8 +44,8 @@ export class AdminController {
   }
 
   @Get('live')
-  getLiveMetrics() {
-    return this.admin.getLiveMetrics();
+  getLive() {
+    return this.admin.getLive();
   }
 
   @Get('audit-events')

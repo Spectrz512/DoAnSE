@@ -3173,39 +3173,24 @@ function focusOnHotspot(poiId) {
   }
 }
 window.focusOnHotspot = focusOnHotspot;
-let latestLiveMetrics = null;
-
-// Đồng bộ hiển thị 4 thẻ KPI Live Radar và Header từ 1 nguồn chuẩn duy nhất
-function renderLivePresenceData(exactCount, liveMetricsOverride) {
-  if (liveMetricsOverride && typeof liveMetricsOverride === 'object') {
-    latestLiveMetrics = liveMetricsOverride;
-  }
+// du khach online
+function renderLivePresenceData(exactCount, liveMetrics) {
   const visitors = getActiveVisitorsCombined();
-  const hasServerMetrics = Boolean(latestLiveMetrics);
+  const totalCount = typeof exactCount === 'number' ? exactCount : visitors.length;
 
   const rawOnline = hasServerMetrics
     ? latestLiveMetrics.onlineVisitors
     : (typeof exactCount === 'number' ? exactCount : visitors.length);
   const totalCount = Math.max(0, Number(rawOnline) || 0);
 
-  const rawSpeaking = hasServerMetrics
-    ? latestLiveMetrics.liveListeners
+  const speakingCount = liveMetrics && typeof liveMetrics.speakingCount === 'number'
+    ? liveMetrics.speakingCount
     : visitors.filter(v => v.isSpeaking).length;
-  const speakingCount = Math.min(totalCount, Math.max(0, Number(rawSpeaking) || 0));
-  const walkingCount = Math.max(0, totalCount - speakingCount);
-
-  // 1. Header & KPI (luôn ép kiểu số nguyên, không bao giờ in 'false' hoặc > onlineVisitors)
-  const headerEl = document.getElementById('headerVisitorCount');
-  if (headerEl) headerEl.textContent = String(totalCount);
-  const radarTotalEl = document.getElementById('radarTotalActive');
-  if (radarTotalEl) radarTotalEl.textContent = String(totalCount);
-  const rosterBadgeEl = document.getElementById('rosterCountBadge');
-  if (rosterBadgeEl) rosterBadgeEl.textContent = `${totalCount} người`;
-
-  const radarSpeakingEl = document.getElementById('radarSpeakingCount');
-  if (radarSpeakingEl) radarSpeakingEl.textContent = `${speakingCount} người`;
-  const radarWalkingEl = document.getElementById('radarWalkingCount');
-  if (radarWalkingEl) radarWalkingEl.textContent = `${walkingCount} người`;
+  const walkingCount = liveMetrics && typeof liveMetrics.walkingCount === 'number'
+    ? liveMetrics.walkingCount
+    : Math.max(0, totalCount - speakingCount);
+  document.getElementById('radarSpeakingCount').textContent = `${speakingCount} người`;
+  document.getElementById('radarWalkingCount').textContent = `${walkingCount} người`;
 
   // 2. Tính mật độ theo từng POI
   const poiDensity = {};
@@ -3592,42 +3577,26 @@ async function syncAdminDataFromApi() {
     if (res.ok && res.stats) {
       _adminStatsLoaded = true;
       const s = res.stats;
+      const lm = (s && typeof s.liveMetrics === 'object' && s.liveMetrics) ? s.liveMetrics : s;
 
       // 0. Đồng bộ Real Active Visitors & Live Metrics từ 1 nguồn chuẩn duy nhất (TTL 45s)
       if (Array.isArray(s.activeVisitorSessions)) {
         realActiveVisitorSessions = s.activeVisitorSessions;
       }
-      const liveSrc = s.liveMetrics || {};
-      const onlineVisitorsVal = Math.max(
-        0,
-        Number(liveSrc.onlineVisitors ?? s.onlineVisitors ?? s.activeVisitorsCount ?? realActiveVisitorSessions.length) || 0,
-      );
-      const liveListenersVal = Math.min(
-        onlineVisitorsVal,
-        Math.max(
-          0,
-          Number(liveSrc.liveListeners ?? s.liveListeners ?? s.playingSessionsCount ?? s.activeSessionsCount ?? 0) || 0,
-        ),
-      );
-      const preparingSessionsVal = Math.min(
-        onlineVisitorsVal,
-        Math.max(0, Number(liveSrc.preparingSessions ?? s.preparingSessions ?? s.preparingSessionsCount ?? 0) || 0),
-      );
-      const unifiedLiveMetrics = {
-        onlineVisitors: onlineVisitorsVal,
-        liveListeners: liveListenersVal,
-        preparingSessions: preparingSessionsVal,
-        walkingVisitors: Math.max(0, onlineVisitorsVal - liveListenersVal),
-        hottestPoi: liveSrc.hottestPoi ?? s.hottestPoi ?? null,
-      };
-      renderLivePresenceData(onlineVisitorsVal, unifiedLiveMetrics);
+      const onlineVisitorsVal = lm.onlineVisitors ?? s.onlineVisitors ?? s.activeVisitorsCount ?? realActiveVisitorSessions.length ?? 0;
+      const liveListenersVal = lm.liveListeners ?? s.liveListeners ?? s.concurrentListenersCount ?? lm.playingSessions ?? s.playingSessionsCount ?? 0;
+      const preparingVal = lm.preparingSessions ?? s.preparingSessions ?? s.preparingSessionsCount ?? 0;
+      const playingVal = lm.playingSessions ?? lm.liveListeners ?? s.playingSessionsCount ?? liveListenersVal;
 
+      renderLivePresenceData(onlineVisitorsVal, lm);
+      // nhân 2 giao diện A B
       // 1. NHÓM A — 4 KPI Cards Cốt Lõi (Số liệu thật 100% từ PostgreSQL)
-      const totalVisitsVal = Number(s.totalAccessEvents ?? s.totalVisits ?? 0) || 0;
-      const todayVisitsVal = Number(s.todayAccessEvents ?? s.todayVisits ?? 0) || 0;
-      const totalListeningsVal = Number(s.totalListenings ?? s.totalListeningEvents ?? 0) || 0;
-      const completedVal = Number(s.completedListenings ?? s.completedSessionsCount ?? 0) || 0;
-      const compRate = totalListeningsVal > 0 ? Math.round((completedVal / totalListeningsVal) * 100) : 100;
+      const totalVisitsVal = (s.totalAccessEvents ?? s.totalVisits ?? 0);
+      const todayVisitsVal = (s.todayAccessEvents ?? s.todayVisits ?? 0);
+      const totalListeningsVal = (s.totalListenings ?? s.totalListeningEvents ?? 0);
+      const activeSessionsVal = liveListenersVal;
+      const completedVal = (s.completedListenings ?? s.completedSessionsCount ?? 0);
+      const compRate = (totalListeningsVal > 0 ? Math.round((completedVal / totalListeningsVal) * 100) : 100);
 
       if (document.getElementById('kpiTotalVisits')) {
         document.getElementById('kpiTotalVisits').textContent = totalVisitsVal.toLocaleString();
@@ -3649,10 +3618,13 @@ async function syncAdminDataFromApi() {
         document.getElementById('kpiActiveSessions').textContent = String(liveListenersVal);
       }
       if (document.getElementById('kpiConcurrentListeners')) {
-        document.getElementById('kpiConcurrentListeners').textContent = String(onlineVisitorsVal);
+        document.getElementById('kpiConcurrentListeners').textContent = onlineVisitorsVal;
       }
       if (document.getElementById('kpiPreparingSessions')) {
-        document.getElementById('kpiPreparingSessions').textContent = String(preparingSessionsVal);
+        document.getElementById('kpiPreparingSessions').textContent = preparingVal;
+      }
+      if (document.getElementById('statusOnlineCount')) {
+        document.getElementById('statusOnlineCount').textContent = onlineVisitorsVal;
       }
       if (document.getElementById('kpiTotalPois')) {
         const totalP = s.totalPois || (typeof pois !== 'undefined' ? pois.length : 13);
@@ -3675,8 +3647,8 @@ async function syncAdminDataFromApi() {
       }
 
       // 2. NHÓM B — Trạng thái phiên nghe trực tiếp + Lịch sử phiên gần nhất
-      document.getElementById('statusPlayingCount').textContent = String(liveListenersVal);
-      document.getElementById('statusPreparingCount').textContent = String(preparingSessionsVal);
+      document.getElementById('statusPlayingCount').textContent = playingVal;
+      document.getElementById('statusPreparingCount').textContent = preparingVal;
       document.getElementById('statusCompletedCount').textContent = s.completedListenings ?? s.completedSessionsCount ?? 0;
       document.getElementById('statusErrorCount').textContent = s.errorSessionsCount || 0;
 
