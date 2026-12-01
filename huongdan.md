@@ -1,484 +1,406 @@
-# 📖 CẨM NANG HƯỚNG DẪN DỰ ÁN SÀI GÒN DI SẢN (GEOAUDIO GUIDE)
-> **Tài liệu Onboarding & Kiến trúc Hệ thống dành cho Thành viên mới & Bảo vệ Đồ án**  
-> *Phiên bản: 2.0 • Kiến trúc: 3-Tier Enterprise • CSDL: PostgreSQL/PostGIS • Nền tảng: NestJS + Vanilla JS PWA*
+# HƯỚNG DẪN DỰ ÁN — GeoAudio Guide · Sài Gòn Di Sản
+
+> Tài liệu này dành cho thành viên nhóm, giảng viên và lập trình viên mới. Đọc xong có thể nắm được kiến trúc, cấu trúc thư mục, luồng hoạt động tổng thể, vị trí tệp xử lý cho từng bước nghiệp vụ và cách chạy/demo hệ thống. Tài liệu chỉ chỉ định tới từng tệp mã nguồn phụ trách thay vì trích chi tiết hàm nội bộ.
+
+**Mục lục:** [1. Tổng quan & kiến trúc](#1-tổng-quan-dự-án--kiến-trúc-hệ-thống) · [2. Cấu trúc thư mục](#2-cấu-trúc-thư-mục--vai-trò-từng-file) · [3. Sơ đồ Activity & ánh xạ vào file](#3-sơ-đồ-activity-tổng-quát--bản-đồ-ánh-xạ-từng-bước-vào-file) · [4. Cơ chế chức năng cốt lõi](#4-giải-thích-chi-tiết-cơ-chế-hoạt-động-các-chức-năng-cốt-lõi) · [5. Cài đặt & kiểm thử](#5-hướng-dẫn-cài-đặt-chạy-thử--kiểm-thử) · [6. Demo trên điện thoại](#6-hướng-dẫn-demo-thực-tế-trên-điện-thoại-cloudflare-tunnel-https)
 
 ---
 
-## 📑 MỤC LỤC
-1. [Tổng Quan Dự Án & Bài Toán Nghiệp Vụ](#1-tổng-quan-dự-án--bài-toán-nghiệp-vụ)
-2. [Bảng Công Nghệ Sử Dụng & Lý Do Lựa Chọn (Tech Stack)](#2-bảng-công-nghệ-sử-dụng--lý-do-lựa-chọn-tech-stack)
-3. [Sơ Đồ Cấu Trúc Thư Mục Chi Tiết (Directory Tree)](#3-sơ-đồ-cấu-trúc-thư-mục-chi-tiết-directory-tree)
-4. [Giải Thích Cấu Trúc Database (`schema.prisma`)](#4-giải-thích-cấu-trúc-database-schemaprisma)
-5. [Giải Thích Chi Tiết 4 Luồng Hoạt Động Cốt Lõi (Core Workflows)](#5-giải-thích-chi-tiết-4-luồng-hoạt-động-cốt-lõi-core-workflows)
-6. [Hướng Dẫn Cài Đặt, Kết Nối Điện Thoại & Kiểm Thử (Cheat Sheet)](#6-hướng-dẫn-cài-đặt-kết-nối-điện-thoại--kiểm-thử-cheat-sheet)
-7. [Cẩm Nang Trả Lời Phản Biện Đồ Án (FAQ Cho Hội Đồng)](#7-cẩm-nang-trả-lời-phản-biện-đồ-án-faq-cho-hội-đồng)
+## 1. TỔNG QUAN DỰ ÁN & KIẾN TRÚC HỆ THỐNG
 
----
+### 1.1. Giới thiệu chung
 
-## 1. TỔNG QUAN DỰ ÁN & BÀI TOÁN NGHIỆP VỤ
+**GeoAudio Guide — Sài Gòn Di Sản** là ứng dụng web di động (chạy trực tiếp trên trình duyệt, không cần cài ứng dụng) tự động phát thuyết minh cho du khách tại các điểm di tích lịch sử – văn hóa ở trung tâm TP.HCM.
 
-### 1.1. Bài toán thực tế
-Khi khách du lịch trong nước và quốc tế đến tham quan TP. Hồ Chí Minh, họ thường gặp các rào cản lớn:
-- **Thiếu thuyết minh viên đa ngữ**: Rất khó để tìm được hướng dẫn viên nói thành thạo các tiếng hiếm (Lào, Khmer, Philippines, Ả Rập, Bồ Đào Nha, Ba Lan...).
-- **Rào cản tải App**: Các ứng dụng du lịch truyền thống yêu cầu tải qua App Store / Google Play dung lượng hàng trăm MB, bắt đăng ký tài khoản rườm rà khiến hơn **75% du khách từ bỏ**.
-- **Trải nghiệm nghe thủ công**: Du khách phải tự bấm chọn điểm nghe thay vì được phục vụ tự động theo vị trí bước chân thực tế.
+| Hạng mục | Thông số thực tế |
+| :--- | :--- |
+| Điểm tham quan (POI) | 13 di tích tại Quận 1, Quận 3, Quận 4; bán kính kích hoạt mỗi điểm 40–55 m |
+| Lộ trình Tour gợi ý | 3 lộ trình chuyên đề (gồm tuyến 8 điểm và 2 tuyến 5 điểm) |
+| Ngôn ngữ | 20 ngôn ngữ chuẩn hóa; tổng cộng 260 bản thuyết minh (13 POI × 20 ngôn ngữ) |
+| Phương thức kích hoạt | Định vị GPS (Geofencing) hoặc quét mã QR Standee có hiệu lực theo ngày (24 giờ) |
+| Trợ lý AI | Chatbot Google Gemini theo mô hình Hybrid RAG, có dự phòng tri thức nội bộ |
+| Giám sát | Trang quản trị theo dõi du khách trực tuyến (ngưỡng TTL 45 giây), KPI và nhật ký kiểm toán |
 
-### 1.2. Giải pháp của dự án Sài Gòn Di Sản
-Hệ thống là một **Progressive Web Application (PWA)** siêu nhẹ, khởi chạy tức thì trên mọi trình duyệt điện thoại (iOS Safari, Android Chrome) mà **không cần cài đặt ứng dụng**:
-- 📍 **Định vị GPS & Geofencing**: Tự động phát hiện khi du khách bước vào bán kính của 13 điểm di tích lịch sử nổi tiếng tại Quận 1 - Quận 3 - Quận 4 TP.HCM và tự động phát thuyết minh.
-- 📱 **Quét mã QR tại Standee / Kiosk**: Du khách chỉ cần mở camera điện thoại quét mã QR là mở ngay bài thuyết minh của di tích đó.
-- 🌐 **Hỗ trợ 20 ngôn ngữ quốc tế**: 260 bản thuyết minh được chuẩn hóa cho đủ 20 ngôn ngữ: Tiếng Việt, Anh, Pháp, Nhật, Hàn, Trung (Giản thể & Phồn thể), Thái, Lào, Khmer, Indonesia, Malaysia, Philippines, Hindi, Ả Rập, Nga, Bồ Đào Nha, Ý, Đức, Tây Ban Nha.
-- 🤖 **Chatbot Hướng dẫn viên AI (Hybrid RAG)**: Trả lời thông minh mọi câu hỏi lịch sử, lộ trình, ẩm thực theo ngữ cảnh thực tế của 13 di tích bằng Google Gemini 2.5 Flash.
+Hệ thống cung cấp ba giao diện web đặt trong thư mục `demo/`:
 
-### 1.3. Vai trò của 3 giao diện người dùng (Frontends)
-```
-+-----------------------------------------------------------------------------------+
-|                                 HỆ THỐNG SÀI GÒN DI SẢN                            |
-+--------------------------+------------------------------+-------------------------+
-|   📱 demo/index.html     |       🖨️ demo/qr.html        |    📊 demo/admin.html   |
-|   (Dành cho Du khách)    |   (Standee / Kiosk In ấn)    |  (Dành cho Quản trị)    |
-+--------------------------+------------------------------+-------------------------+
-| • Bản đồ Leaflet vệ tinh | • Tạo mã QR chất lượng cao   | • Giám sát du khách     |
-| • Geofence radar ảo      | • Tự nhận diện IP Wi-Fi LAN  |   trực tiếp (Heartbeat) |
-| • Karaoke kịch bản đồng bộ| • Preview URL thực tế       | • CRUD 13 địa điểm POI  |
-| • Chatbot Hướng dẫn viên | • In Standee A4 chuẩn        | • Upload Audio MP3      |
-| • 3 Tour chuyên gia gợi ý| • Tải ảnh PNG mã QR          | • Xuất CSV Audit Logs   |
-+--------------------------+------------------------------+-------------------------+
-```
-
----
-
-## 2. BẢNG CÔNG NGHỆ SỬ DỤNG & LÝ DO LỰA CHỌN (TECH STACK)
-
-| Công nghệ | Thành phần | Vai trò trong dự án | Lý do lựa chọn (Ưu điểm vượt trội) |
+| Giao diện | Tệp | Đối tượng sử dụng | Chức năng chính |
 | :--- | :--- | :--- | :--- |
-| **NestJS 10** | Backend Framework | Nền tảng xây dựng RESTful API theo kiến trúc **3-Tier** | Module hóa chặt chẽ, Dependency Injection mạnh mẽ, chuẩn hóa cấu trúc doanh nghiệp, dễ viết Unit Test. |
-| **PostgreSQL 16** | Database | Hệ quản trị cơ sở dữ liệu quan hệ chính | Bền vững ACID, hỗ trợ JSONB, hiệu năng cao và mở rộng module địa lý tối ưu nhất hiện nay. |
-| **PostGIS Extension** | GIS Engine | Xử lý dữ liệu không gian địa lý trên CSDL | Cho phép dùng hàm `ST_DWithin` và `ST_DistanceSphere` tính toán khoảng cách cầu theo tọa độ GPS với chỉ mục GiST $O(\log N)$. |
-| **Prisma 7 ORM** | Data Access Layer | Giao tiếp giữa NestJS Service/Repository với PostgreSQL | Type-safe 100%, tự động sinh migration SQL, tự động kiểm tra cú pháp tại compile-time, chống SQL Injection tuyệt đối. |
-| **Google Gemini API** | AI Engine | Chatbot Hướng Dẫn Viên Du Lịch Thông Minh | Model `gemini-2.5-flash` tốc độ phản hồi cực nhanh (< 1.5s), hỗ trợ cơ chế Hybrid RAG grounding thông tin 13 di tích. |
-| **TTS Proxy Stream** | Audio Engine | Chuyển văn bản thành giọng nói mượt mà 20 thứ tiếng | Gọi luồng âm thanh Google Cloud TTS qua `/api/pois/tts`, tự động tách câu $\le 175$ ký tự và ghép các buffer MP3 nhị phân. |
-| **Web Speech API** | Audio Fallback | Giọng đọc nội bộ của trình duyệt | Hoạt động ngay cả khi ngoại tuyến/mất mạng, tự động lọc giọng theo từng ngôn ngữ và ưu tiên giọng *Natural / Online*. |
-| **Leaflet.js 1.9.4** | Frontend Map | Bản đồ tương tác vệ tinh & vòng hào quang Geofence | Nhẹ (chỉ ~40KB), mã nguồn mở, không tốn phí bản quyền Google Maps API đắt đỏ, chạy mượt mà trên mobile. |
-| **Nginx Alpine** | Reverse Proxy | Cổng ngõ Web tĩnh và điều phối API | Gom chung cổng `8080` cho cả Static HTML và REST API `/api/`, giúp điện thoại LAN kết nối duy nhất 1 cổng qua Firewall. |
-| **Docker Compose** | DevOps / Deployment| Đóng gói trọn gói 3 containers: `db`, `api`, `web` | Triển khai 1 lệnh duy nhất là chạy đủ hệ sinh thái, đồng nhất môi trường giữa máy dev và server thật. |
-| **Vitest** | Unit Testing | Bộ khung chạy kiểm thử tự động | Chạy siêu nhanh, hỗ trợ ESM/TypeScript trực tiếp mà không cần cấu hình Babel hay ts-jest rườm rà. |
-| **Oxlint** | Linter | Rà soát lỗi cú pháp mã nguồn | Viết bằng Rust, tốc độ quét nhanh gấp 50-100 lần ESLint, đảm bảo 0 warning, 0 error. |
+| Du khách | `demo/index.html` | Du khách | Bản đồ di tích, định vị Geofence, nghe thuyết minh, Tour, Chatbot AI |
+| Standee QR | `demo/qr.html` | Nhân viên dựng Standee | Tạo/in mã QR theo IP LAN hoặc HTTPS, đếm ngược tự đổi mã qua ngày mới |
+| Quản trị | `demo/admin.html` | Quản trị viên | Quản lý POI & 20 ngôn ngữ, in QR, Live Radar, thống kê KPI, nhật ký kiểm toán |
+
+### 1.2. Sơ đồ kiến trúc 3 tầng
+
+```mermaid
+flowchart TB
+    subgraph CLIENT ["Client - Trình duyệt di động / máy tính"]
+        V["demo/index.html<br/>Giao diện Du khách"]
+        Q["demo/qr.html<br/>Giao diện Standee QR"]
+        A["demo/admin.html<br/>Giao diện Quản trị"]
+        AC["demo/api-client.js<br/>Lớp giao tiếp API dùng chung"]
+    end
+
+    NG["Nginx Reverse Proxy<br/>Cổng 8080<br/>demo/nginx.conf"]
+
+    subgraph BE ["Backend NestJS - Cổng 3000"]
+        PRES["Tầng Presentation<br/>*.controller.ts, Guard, ValidationPipe"]
+        BIZ["Tầng Business Logic<br/>*.service.ts, logic nghiệp vụ"]
+        DATA["Tầng Data Access<br/>*.repository.ts, PrismaService"]
+        PRES --> BIZ --> DATA
+    end
+
+    DB[("PostgreSQL 16<br/>PostGIS 3.4")]
+    UP[("backend/uploads/audio<br/>Tệp MP3 tải lên")]
+    EXT["Google Gemini API<br/>và Google Translate TTS"]
+
+    V --> AC
+    Q --> AC
+    A --> AC
+    AC -- "HTTP / HTTPS" --> NG
+    NG -- "proxy /api và /uploads" --> PRES
+    DATA --> DB
+    BIZ -- "lưu tệp âm thanh" --> UP
+    BIZ -- "Chatbot RAG, TTS Proxy" --> EXT
+```
+
+Phân bổ cổng dịch vụ khi chạy hệ thống:
+
+| Cổng | Thành phần | Vai trò |
+| :-: | :--- | :--- |
+| 8080 | Nginx (container `web`) | Phục vụ giao diện tĩnh trong `demo/` và chuyển tiếp `/api/`, `/uploads/` sang Backend |
+| 3000 | NestJS (container `api`) | API chính; đồng thời phục vụ tĩnh `demo/` tại `/` và tài liệu Swagger tại `/docs` |
+| 5432 | PostgreSQL + PostGIS (container `db`) | Lưu trữ cơ sở dữ liệu quan hệ và truy vấn không gian |
+
+### 1.3. Vai trò từng tầng và quy ước đặt tên file
+
+| Tầng | Quy ước đặt tên file | Trách nhiệm chính | Nguyên tắc tách tầng |
+| :--- | :--- | :--- | :--- |
+| Presentation | `*.controller.ts`, `admin-key.guard.ts`, `rate-limit.guard.ts` | Tiếp nhận HTTP request, kiểm tra khóa/giới hạn tần suất, xác thực DTO, điều phối sang Service | Không viết logic nghiệp vụ hay truy vấn cơ sở dữ liệu |
+| Business Logic | `*.service.ts`, `poi-overlap.ts`, `live-metrics.ts` | Xử lý quy tắc nghiệp vụ: kiểm tra chồng lấn, ký/xác thực QR, tính số liệu trực tuyến, gọi Gemini/TTS | Không viết câu truy vấn SQL/Prisma trực tiếp |
+| Data Access | `*.repository.ts`, `database/prisma.service.ts` | Thực thi truy vấn Prisma và truy vấn không gian PostGIS | Không chứa quy tắc nghiệp vụ |
+| Định nghĩa đầu vào | `dto.ts` trong từng module | Khai báo cấu trúc và quy tắc kiểm tra dữ liệu đầu vào | — |
+| Khai báo module | `*.module.ts`, `app.module.ts` | Kết nối Controller, Service và Repository theo từng nghiệp vụ | — |
+
+Backend gồm 9 module nghiệp vụ (`poi`, `geo`, `listening`, `tour`, `translation`, `chatbot`, `admin`, `access-event`, `access-pass`) cùng 3 module nền tảng (`auth`, `database`, `config`).
 
 ---
 
-## 3. SƠ ĐỒ CẤU TRÚC THƯ MỤC CHI TIẾT (DIRECTORY TREE)
+## 2. CẤU TRÚC THƯ MỤC & VAI TRÒ TỪNG FILE
 
 ```text
-D:\1_eda\DA_CNPM
-├── .env                              # Biến môi trường gốc (DB, PORT, IP Wi-Fi, Gemini Key)
-├── .env.example                      # File mẫu biến môi trường chuẩn để onboarding
-├── docker-compose.yml                # Cấu hình 3 containers Docker (PostGIS DB, NestJS API, Nginx Web)
-├── huongdan.md                       # Cẩm nang kiến trúc & hướng dẫn toàn diện (file này)
-├── README.md                         # Giới thiệu tổng quan dự án bằng tiếng Anh & tiếng Việt
+DA_CNPM/
+├── docker-compose.yml            # Định nghĩa 3 service Docker (db, api, web) và biến môi trường chạy
+├── .env                          # Biến môi trường ở thư mục gốc (API Key, IP LAN)
+├── README.md                     # Giới thiệu nhanh dự án
+├── huongdan.md                   # Tài liệu hướng dẫn kiến trúc và vận hành (tệp này)
+├── BAO_CAO_DO_AN_CNPM.md         # Báo cáo đồ án môn học đầy đủ 6 chương
+├── .github/workflows/ci-cd.yml   # Quy trình tự động kiểm thử (CI) và đóng gói triển khai (CD)
 │
-├── backend/                          # Mã nguồn Backend NestJS (Kiến trúc 3-Tier)
-│   ├── .env                          # Biến môi trường cục bộ của Backend
-│   ├── package.json                  # Dependencies (NestJS, Prisma, Vitest, Oxlint)
-│   ├── tsconfig.json                 # Cấu hình TypeScript compile
-│   ├── Dockerfile                    # Multi-stage Docker build cho Backend Node 22 Alpine
-│   │
-│   ├── prisma/                       # Cấu hình CSDL Prisma & Dữ liệu Seed
-│   │   ├── schema.prisma             # Định nghĩa 11 bảng dữ liệu & quan hệ khóa ngoại
-│   │   ├── seed.ts                   # Script nạp 13 POI Sài Gòn, 260 thuyết minh, 3 Tour
-│   │   └── migrations/               # Lịch sử các file SQL Migration tự động
-│   │
-│   ├── src/                          # Mã nguồn chính theo mô hình 3 Tầng (3-Tier)
-│   │   ├── main.ts                   # Điểm khởi động ứng dụng NestJS (Bootstrap, Port 3000)
-│   │   ├── app.module.ts             # Module gốc liên kết tất cả 10 feature modules
-│   │   ├── app.setup.ts              # Cấu hình Middleware, CORS, Static Demo Assets, Validation
-│   │   ├── app.controller.ts         # Endpoint /health và /api/system/network-info
-│   │   │
-│   │   ├── poi/                      # MODULE QUẢN LÝ POI & TTS PROXY (UC1, UC2)
-│   │   │   ├── poi.controller.ts     # [Presentation] GET /api/pois, GET /api/pois/tts, GET /nearby
-│   │   │   ├── poi.service.ts        # [Business Logic] Lọc trigger Geofence, Ghép nối Google TTS
-│   │   │   ├── poi.repository.ts     # [Data Access] Truy vấn CSDL Prisma bảng Poi & Narration
-│   │   │   ├── poi.module.ts         # Khai báo DI Module
-│   │   │   └── dto.ts                # Data Transfer Objects & Validation
-│   │   │
-│   │   ├── chatbot/                  # MODULE AI CHATBOT RAG (UC4)
-│   │   │   ├── chatbot.controller.ts # [Presentation] POST /api/chatbot/messages
-│   │   │   ├── chatbot.service.ts    # [Business Logic] RAG Grounding 13 POI + Xoay vòng Gemini
-│   │   │   ├── chatbot.repository.ts # [Data Access] Tìm kiếm POI liên quan theo từ khóa
-│   │   │   └── chatbot.module.ts     # Khai báo DI Module
-│   │   │
-│   │   ├── admin/                    # MODULE QUẢN TRỊ VIÊN & AUDIT LOGS (UC3, UC7, UC8)
-│   │   │   ├── admin.controller.ts   # [Presentation] CRUD POI, Upload Audio, Lấy KPI & Audit
-│   │   │   ├── admin.service.ts      # [Business Logic] Quy tắc nghiệp vụ Admin & Ghi Audit
-│   │   │   ├── admin.repository.ts   # [Data Access] Thống kê Dashboard KPI & Lịch sử kiểm toán
-│   │   │   └── admin.module.ts       # Khai báo DI Module
-│   │   │
-│   │   ├── listening/                # MODULE PHIÊN NGHE & THỐNG KÊ (UC2)
-│   │   │   ├── listening.controller.ts # [Presentation] Bắt đầu/Kết thúc phiên nghe, Heartbeat
-│   │   │   ├── listening.service.ts  # [Business Logic] Chống trùng lặp 5s, tính thời lượng nghe
-│   │   │   ├── listening.repository.ts# [Data Access] Ghi nhận ListeningSession & ListeningEvent
-│   │   │   └── listening.module.ts   # Khai báo DI Module
-│   │   │
-│   │   ├── tour/                     # MODULE LỘ TRÌNH TOUR GỢI Ý (UC6)
-│   │   │   ├── tour.controller.ts    # [Presentation] GET /api/tours/suggested
-│   │   │   ├── tour.service.ts       # [Business Logic] Sắp xếp lộ trình, tính thời gian đi bộ
-│   │   │   ├── tour.repository.ts    # [Data Access] Lấy Tour và danh sách TourStop
-│   │   │   └── tour.module.ts        # Khai báo DI Module
-│   │   │
-│   │   ├── translation/              # MODULE ĐA NGÔN NGỮ (20 THỨ TIẾNG)
-│   │   │   ├── translation.controller.ts # [Presentation] GET /api/languages, GET /narrations
-│   │   │   ├── translation.service.ts# [Business Logic] Danh mục 20 ngôn ngữ chuẩn ISO
-│   │   │   ├── translation.repository.ts # [Data Access] Lấy danh mục ngôn ngữ từ CSDL
-│   │   │   └── translation.module.ts # Khai báo DI Module
-│   │   │
-│   │   ├── geo/                      # MODULE TÍNH TOÁN KHOẢNG CÁCH KHÔNG GIAN
-│   │   ├── access-pass/              # MODULE MÃ VÉ QUÉT QR (UC5)
-│   │   ├── access-event/             # MODULE THEO DÕI LƯỢT TRUY CẬP DU KHÁCH
-│   │   ├── auth/                     # BẢO MẬT API KEY & QUYỀN ADMIN (AdminKeyGuard)
-│   │   ├── config/                   # Đọc biến môi trường an toàn Type-safe
-│   │   └── database/                 # PrismaService kết nối PostgreSQL & kích hoạt PostGIS
-│   │
-│   ├── test/                         # 9 bộ kiểm thử tự động (Unit Test Suites)
-│   │   ├── admin.service.spec.ts     # Test CRUD POI, Audit Event, KPI Admin
-│   │   ├── chatbot.service.spec.ts   # Test Gemini RAG, Xoay vòng Model, Fallback nội bộ
-│   │   ├── geo-nearby.service.spec.ts# Test Geofence trigger, Cooldown, Reset bán kính, TTS Proxy
-│   │   ├── listening.service.spec.ts # Test Phiên nghe, Chống trùng lặp sự kiện nghe
-│   │   ├── tour.service.spec.ts      # Test Tour gợi ý và thứ tự điểm dừng
-│   │   ├── translation.service.spec.ts # Test 20 ngôn ngữ và fallback mã ngôn ngữ
-│   │   ├── access-pass.service.spec.ts # Test Mã vé QR, hạn dùng 72 giờ
-│   │   ├── app.controller.spec.ts    # Test Healthcheck và Lọc IP Mạng LAN
-│   │   └── rate-limit.guard.spec.ts  # Test Giới hạn tần suất gọi API
-│   │
-│   └── uploads/                      # Thư mục chứa các file âm thanh MP3 do Admin tải lên
+├── backend/                      # ===== Mã nguồn API NestJS (TypeScript) =====
+│   ├── package.json              # Khai báo thư viện và các lệnh chạy, build, lint, test, prisma
+│   ├── Dockerfile                # Đóng gói Backend; tự chạy migrate và seed khi khởi động container
+│   ├── .env / .env.example       # Cấu hình kết nối DB, Admin Key, cổng, Gemini Key, IP LAN
+│   ├── prisma7.config.ts         # Cấu hình Prisma 7
+│   ├── prisma/
+│   │   ├── schema.prisma         # Khai báo 12 bảng dữ liệu và 6 kiểu enum (gồm 20 ngôn ngữ)
+│   │   ├── seed.ts               # Dữ liệu mẫu: 13 POI, 260 bản dịch, 3 Tour, 20 ngôn ngữ, lịch sử mẫu
+│   │   └── migrations/           # Lịch sử các bản nâng cấp cấu trúc bảng PostgreSQL
+│   ├── uploads/audio/            # Nơi lưu trữ tệp âm thanh MP3/WAV do Quản trị viên tải lên
+│   ├── src/
+│   │   ├── main.ts               # Điểm khởi chạy ứng dụng NestJS, nạp .env và mở cổng 3000
+│   │   ├── app.setup.ts          # Cấu hình bảo mật Helmet, CORS, tiền tố /api, Swagger /docs và tệp tĩnh
+│   │   ├── app.module.ts         # Module gốc tổng hợp toàn bộ module của hệ thống
+│   │   ├── app.controller.ts     # Endpoint kiểm tra sức khỏe (/api/health) và lấy IP LAN (/api/system/network-info)
+│   │   ├── config/env.validation.ts      # Kiểm tra biến môi trường hợp lệ lúc khởi động
+│   │   ├── database/
+│   │   │   ├── prisma.module.ts          # Module dùng chung kết nối cơ sở dữ liệu
+│   │   │   └── prisma.service.ts         # Quản lý vòng đời kết nối PrismaClient
+│   │   ├── auth/
+│   │   │   ├── auth.module.ts            # Module giới hạn tần suất truy cập
+│   │   │   ├── rate-limit.decorator.ts   # Decorator gắn ngưỡng giới hạn số lượt gọi API
+│   │   │   └── rate-limit.guard.ts       # Bộ chặn spam theo IP (áp dụng cho Chatbot)
+│   │   ├── poi/                  # Module Điểm tham quan & TTS Proxy
+│   │   │   ├── poi.controller.ts         # API lấy danh sách POI, bootstrap, điểm lân cận và phát TTS
+│   │   │   ├── poi.service.ts            # Logic Geofence (trigger/reset), ghép luồng TTS 20 ngôn ngữ
+│   │   │   ├── poi.repository.ts         # Truy vấn không gian PostGIS, dự phòng Haversine, lấy tọa độ kiểm tra trùng
+│   │   │   ├── poi-overlap.ts            # Logic tính khoảng cách và cảnh báo chồng lấn bán kính POI mới
+│   │   │   └── dto.ts                    # Cấu trúc dữ liệu tạo/sửa POI (kèm cờ force) và truy vấn lân cận
+│   │   ├── geo/                  # Module lọc ứng viên kích hoạt theo tọa độ GPS
+│   │   ├── listening/            # Module phiên nghe thuyết minh và hiện diện thời gian thực
+│   │   │   ├── listening.controller.ts   # API ghi lượt nghe, vòng đời phiên nghe, heartbeat, leave, active
+│   │   │   ├── listening.service.ts      # Điều phối đóng phiên cũ khi mở mới, xử lý rời trang và chống trùng
+│   │   │   └── listening.repository.ts   # Thao tác CSDL cho phiên nghe (ListeningSession) và hiện diện (VisitorSession)
+│   │   ├── tour/                 # Module gợi ý tour, lập lộ trình đi bộ và tải gói dữ liệu ngoại tuyến
+│   │   ├── translation/          # Module danh mục 20 ngôn ngữ và truy xuất bản dịch theo POI
+│   │   ├── chatbot/              # Module trợ lý ảo AI Hybrid RAG (Gemini + dự phòng nội bộ)
+│   │   ├── admin/                # Module quản trị hệ thống (bảo vệ bằng khóa Admin)
+│   │   │   ├── admin.controller.ts       # API thống kê KPI, dữ liệu Live, nhật ký kiểm toán, CRUD POI, tải lên audio
+│   │   │   ├── admin.service.ts          # Nghiệp vụ tạo/sửa/xóa POI (kiểm tra chồng lấn), tải tệp âm thanh
+│   │   │   ├── admin.repository.ts       # Truy vấn tổng hợp Dashboard, lấy snapshot Live và ghi AuditEvent
+│   │   │   ├── live-metrics.ts           # Nguồn tính chuẩn duy nhất các chỉ số trực tuyến (TTL 45 giây)
+│   │   │   └── admin-key.guard.ts        # Guard kiểm tra header x-admin-key
+│   │   ├── access-event/         # Module thống kê lượt truy cập và quét mã QR theo nguồn
+│   │   └── access-pass/          # Module quản lý vé tham quan và mã QR hiệu lực theo ngày (24 giờ)
+│   │       ├── access-pass.controller.ts # API cấp mã QR trong ngày, xác thực QR 24h và kích hoạt vé
+│   │       └── access-pass.service.ts    # Logic ký/xác thực HMAC-SHA256 theo múi giờ Việt Nam
+│   └── test/                     # Bộ 11 tệp Unit Test (Vitest) và 1 tệp E2E Test
 │
-└── demo/                             # Giao diện người dùng Web tĩnh (PWA Frontend)
-    ├── index.html                    # Ứng dụng Du khách (Bản đồ, Geofence, Audio, Chatbot, Tour)
-    ├── admin.html                    # Bảng điều khiển Quản trị viên (Dashboard, Radar, CRUD, QR Studio)
-    ├── qr.html                       # Trang Standee in ấn mã QR tự động nhận diện IP LAN
-    ├── api-client.js                 # Thư viện Adapter kết nối API, chuẩn hóa 20 thứ tiếng
-    ├── nginx.conf                    # Cấu hình máy chủ Nginx reverse-proxy cổng 8080
-    └── test-api-client.js            # Script kiểm thử độc lập cho api-client.js
+├── demo/                         # ===== Giao diện Web Frontend (HTML/CSS/JS thuần + Leaflet) =====
+│   ├── index.html                # Ứng dụng Du khách: bản đồ, Geofence, player + Karaoke, Chatbot, khóa phiên 24h
+│   ├── qr.html                   # Trang Standee QR: tự nhận IP LAN, đếm ngược đổi mã mỗi ngày
+│   ├── admin.html                # Trang Quản trị: Dashboard KPI, Live Radar, POI Editor, QR Studio, Audit Log
+│   ├── api-client.js             # Thư viện gọi API dùng chung, tự động định tuyến IP LAN / Tunnel HTTPS
+│   ├── nginx.conf                # Cấu hình Nginx phục vụ trang tĩnh và proxy API/uploads
+│   ├── server.py                 # Máy chủ tĩnh Python dùng dự phòng khi không chạy Docker Nginx
+│   ├── test-api-client.js        # Bộ kiểm thử đơn vị cho lớp giao tiếp ApiClient phía Frontend
+│   └── README.md                 # Tóm tắt cấu trúc thư mục demo
+│
+└── docs/                         # Tài liệu phân tích thiết kế (PRD, ERD, DFD, Activity, ảnh minh họa)
 ```
+
+**Bảng tra cứu nhanh theo chức năng cần chỉnh sửa:**
+
+| Chức năng cần sửa | Tệp cần mở |
+| :--- | :--- |
+| Điều chỉnh bán kính, ngưỡng kích hoạt Geofence | `backend/src/poi/poi.service.ts`, `backend/src/poi/poi.repository.ts`, `demo/index.html` |
+| Thay đổi quy tắc cảnh báo chồng lấn POI | `backend/src/poi/poi-overlap.ts`, `backend/src/admin/admin.service.ts`, `demo/admin.html` |
+| Thay đổi thời hạn, chữ ký mã QR hoặc tự đăng xuất | `backend/src/access-pass/access-pass.service.ts`, `demo/qr.html`, `demo/index.html`, `demo/admin.html` |
+| Chỉnh cách đếm người online, đang nghe, đang đi bộ | `backend/src/admin/live-metrics.ts`, `backend/src/admin/admin.repository.ts`, `demo/admin.html` |
+| Đóng phiên nghe cũ khi chuyển điểm / rời trang | `backend/src/listening/listening.service.ts`, `backend/src/listening/listening.repository.ts` |
+| Sửa prompt, model Gemini hoặc cơ chế dự phòng Chatbot | `backend/src/chatbot/chatbot.service.ts`, `demo/index.html` |
+| Sửa bộ phát âm thanh, TTS Proxy hoặc chạy chữ Karaoke | `backend/src/poi/poi.service.ts`, `demo/index.html` |
+| Thay đổi cấu trúc bảng hoặc dữ liệu mẫu ban đầu | `backend/prisma/schema.prisma`, `backend/prisma/seed.ts` |
+| Sửa định tuyến IP LAN / HTTPS Tunnel phía trình duyệt | `demo/api-client.js`, `backend/src/app.controller.ts`, `demo/nginx.conf` |
 
 ---
 
-## 4. GIẢI THÍCH CẤU TRÚC DATABASE (`schema.prisma`)
+## 3. SƠ ĐỒ ACTIVITY TỔNG QUÁT & BẢN ĐỒ ÁNH XẠ TỪNG BƯỚC VÀO FILE
 
-CSDL được thiết kế chuẩn hóa quan hệ (RDBMS), tuân thủ nguyên tắc toàn vẹn dữ liệu:
+### 3.1. Sơ đồ Activity tổng quát
 
-```mermaid
-erDiagram
-    Poi ||--o{ Narration : "có 20 bản dịch"
-    Poi ||--o{ TourStop : "nằm trong tour"
-    Tour ||--o{ TourStop : "chứa các điểm dừng"
-    Poi ||--o{ ListeningSession : "ghi nhận phiên nghe"
-    Poi ||--o{ ListeningEvent : "sự kiện nghe gps"
-    Poi ||--o{ AccessEvent : "lượt quét qr"
-    Poi ||--o{ AuditEvent : "lịch sử thay đổi"
-    Tour ||--o{ AccessPass : "mã vé cho tour"
-
-    Poi {
-        string id PK
-        string name
-        string address
-        float latitude
-        float longitude
-        int triggerRadiusM
-        string category
-        string status
-    }
-    Narration {
-        string id PK
-        string poiId FK
-        string language
-        string title
-        string content
-        string audioUrl
-    }
-    Tour {
-        string id PK
-        string name
-        int estimatedMinutes
-    }
-```
-
-### Chi tiết ý nghĩa các bảng dữ liệu:
-1. **`Poi` (Point of Interest)**: Lưu trữ 13 địa điểm di tích Sài Gòn với tọa độ GPS (`latitude`, `longitude`), bán kính kích hoạt tự động (`triggerRadiusM`, mặc định 80m), bán kính reset phát lại (`resetRadiusM = 1.5 * triggerRadiusM`), danh mục (`category`), trạng thái (`ACTIVE` / `INACTIVE`).
-2. **`Narration` (Bản thuyết minh)**: Lưu trữ nội dung thuyết minh văn bản và URL file MP3. Có quan hệ 1-N với `Poi`. Ràng buộc `@@unique([poiId, language])` đảm bảo mỗi POI chỉ có đúng 1 bản thuyết minh cho 1 ngôn ngữ. Hỗ trợ đủ 20 ngôn ngữ.
-3. **`LanguageCatalog`**: Danh mục 20 ngôn ngữ chính thức của hệ thống với mã chuẩn ISO (`vi`, `en`, `fr`, `ja`, `zh`, `zh_TW`, `ko`, `th`, `lo`, `km`, `id`, `ms`, `fil`, `hi`, `ar`, `ru`, `pt`, `it`, `de`, `es`), tên bản địa, cờ quốc gia và thứ tự sắp xếp.
-4. **`Tour` & `TourStop`**: Quản lý 3 tour gợi ý từ chuyên gia. `TourStop` liên kết POI vào Tour theo số thứ tự `position` tăng dần, lưu thời gian đi bộ dự kiến giữa các chặng.
-5. **`VisitorSession` & `ListeningSession`**: Quản lý phiên truy cập của du khách theo `visitorId`, thời gian bắt đầu, kết thúc, thời lượng nghe thực tế (`durationSeconds`) và trạng thái (`PLAYING`, `COMPLETED`, `ABORTED`).
-6. **`ListeningEvent`**: Nhật ký chi tiết mỗi lần du khách nghe thuyết minh (nghe tự động qua Geofence hay bấm tay thủ công, tọa độ GPS thực tế lúc nghe).
-7. **`AccessEvent`**: Ghi nhận du khách vào hệ thống từ nguồn nào (`QR`, `DIRECT`, `SEARCH`), địa điểm di tích nào và ngôn ngữ đang chọn.
-8. **`AuditEvent`**: Nhật ký kiểm toán toàn bộ thao tác của Quản trị viên (thêm POI mới, cập nhật tọa độ, bật/tắt trạng thái, xóa địa điểm, upload audio) phục vụ báo cáo và xuất file CSV.
-9. **`AccessPass`**: Quản lý mã vé tham quan (vé theo Tour hoặc vé VIP), có thời hạn hết hạn (`expiresAt` sau 72 giờ).
-
-> [!IMPORTANT]
-> **Ý nghĩa của quy tắc khóa ngoại `onDelete: Restrict`**:  
-> Toàn bộ quan hệ giữa `Poi` với `ListeningSession`, `ListeningEvent`, `AuditEvent` đều sử dụng `onDelete: Restrict` thay vì `Cascade`. Điều này ngăn chặn việc Admin lỡ tay xóa một POI làm mất sạch dữ liệu lịch sử nghe, thống kê KPI và nhật ký kiểm toán trong quá khứ. Muốn xóa POI, Admin phải chủ động chuyển trạng thái sang `INACTIVE` (Soft Delete) hoặc xử lý dữ liệu con trước.
-
----
-
-## 5. GIẢI THÍCH CHI TIẾT 4 LUỒNG HOẠT ĐỘNG CỐT LÕI (CORE WORKFLOWS)
-
-### 5.1. Luồng 1: Du khách quét mã QR & Giám sát trực tuyến theo thời gian thực (Presence Telemetry)
+Sơ đồ mô tả luồng hoạt động song song của **Du khách** (các bước `V1–V15`) và **Quản trị viên** (các bước `A1–A10`). Mã bước được dùng để đối chiếu sang file xử lý tương ứng ở mục 3.2.
 
 ```mermaid
-sequenceDiagram
-    autonumber
-    actor User as Du Khách (Điện thoại)
-    participant QR as Standee Mã QR (qr.html)
-    participant App as Ứng Dụng (index.html)
-    participant API as Backend API (NestJS)
-    actor Admin as Bảng Điều Khiển (admin.html)
-
-    QR->>User: Du khách mở camera quét mã QR
-    User->>App: Mở http://192.168.1.6:8080/index.html?poi=dinh-doc-lap&source=QR
-    App->>API: POST /api/access-events (Ghi nhận quét QR)
-    App->>API: POST /api/listening/heartbeat (Mỗi 12 giây gửi nhịp tim kèm tọa độ)
-    API->>Admin: Admin gọi GET /api/admin/stats đồng bộ mỗi 3 giây
-    Admin-->>Admin: Nhảy số KPI 🟢 X Du Khách Trực Tuyến & Cập nhật radar
-    User->>App: Đóng tab trình duyệt / Chuyển trang
-    App->>API: fetch keepalive POST /api/listening/leave (Thông báo rời trang)
-    API-->>Admin: Số du khách online lập tức giảm xuống chính xác
-```
-
-- **Bước 1**: Du khách quét mã QR trên standee tại di tích.
-- **Bước 2**: Trình duyệt mở `index.html` kèm tham số `?poi=dinh-doc-lap&source=QR`.
-- **Bước 3**: Ứng dụng tự động gửi `recordAccessEvent` về máy chủ.
-- **Bước 4**: Một bộ đếm nhịp tim chạy ngầm mỗi 12 giây (`sendHeartbeat`) gửi định danh du khách `visitorId`, địa điểm hiện tại và tọa độ GPS về Backend.
-- **Bước 5**: Màn hình `admin.html` đồng bộ dữ liệu mỗi 3 giây, hiển thị chấm xanh phát xung trên bản đồ Radar và nhảy số thẻ **🟢 X du khách trực tuyến**.
-- **Bước 6**: Khi du khách đóng tab hoặc khóa máy, sự kiện `pagehide` và `beforeunload` kích hoạt `fetch` với cờ `keepalive: true` gọi endpoint `/api/listening/leave`, máy chủ xóa ngay phiên hoạt động giúp số du khách online giảm lập tức mà không bị đọng rác.
-
----
-
-### 5.2. Luồng 2: Định vị GPS & Kích hoạt Geofence tự động phát âm thanh đa tầng
-
-```mermaid
-flowchart TD
-    A[Bật GPS / Di chuyển đi bộ] --> B[Nhận tọa độ lat, lng từ Geolocation API]
-    B --> C[Tính khoảng cách Haversine tới 13 POI]
-    C --> D{Khoảng cách <= triggerRadiusM?}
-    D -- Không --> E[Tiếp tục theo dõi tọa độ GPS]
-    D -- Có --> F{Đã phát trong 45s qua Cooldown?}
-    F -- Đang Cooldown --> E
-    F -- Hết Cooldown --> G[KÍCH HOẠT PHÁT THUYẾT MINH]
-    
-    G --> H{Có file Audio MP3 riêng?}
-    H -- Có --> I[Ưu tiên 1: Phát file MP3 Uploaded]
-    H -- Không --> J{Backend Online?}
-    J -- Có --> K[Ưu tiên 2: Gọi Backend Cloud TTS Stream /api/pois/tts]
-    J -- Không / Lỗi --> L[Ưu tiên 3: Web Speech API nội bộ trình duyệt]
-    
-    I --> M[Đồng bộ chữ chạy Karaoke & Hiệu ứng sóng âm]
-    K --> M
-    L --> M
-```
-
-- **Tính toán khoảng cách Geofence**:  
-  Ứng dụng tính khoảng cách đường tròn lớn giữa tọa độ du khách $(lat_1, lng_1)$ và tọa độ di tích $(lat_2, lng_2)$ bằng công thức **Haversine**:
-  $$d = 2R \cdot \arcsin\left(\sqrt{\sin^2\left(\frac{\Delta lat}{2}\right) + \cos(lat_1)\cos(lat_2)\sin^2\left(\frac{\Delta lng}{2}\right)}\right)$$
-- **Thứ tự ưu tiên phát âm thanh thông minh (Audio Fallback Hierarchy)**:
-  1. **Ưu tiên 1**: File âm thanh MP3 chất lượng cao do Admin thu âm và tải lên cho địa điểm đó.
-  2. **Ưu tiên 2**: Nếu chưa có file thu âm, tự động gọi **Backend Cloud TTS Proxy** (`GET /api/pois/tts?lang=...&text=...`), Google Translate TTS sẽ chuyển hóa văn bản thành luồng MP3 mượt mà cho toàn bộ 20 thứ tiếng.
-  3. **Ưu tiên 3**: Nếu mất mạng hoặc Backend bận, hệ thống tự động fallback tức thì về **Web Speech API** cài sẵn trong điện thoại, tự động chọn giọng đọc tốt nhất (*Natural / Google Voice*).
-- **Karaoke kịch bản đồng bộ**:  
-  Văn bản thuyết minh được chia thành từng câu hoàn chỉnh. Khi âm thanh chạy đến đâu, câu tương ứng sẽ được tô sáng màu vàng đồng và tự động cuộn đến mắt người đọc. Nếu người dùng tự tay kéo màn hình đọc trước, hệ thống tự động ngưng cuộn tự động trong 6 giây để không gây giật màn hình.
-
----
-
-### 5.3. Luồng 3: Chatbot Hướng Dẫn Viên AI Hybrid RAG
-
-```mermaid
-sequenceDiagram
-    autonumber
-    actor User as Du Khách
-    participant App as Giao diện Chatbot (index.html)
-    participant Svc as ChatbotService (NestJS)
-    participant DB as CSDL 13 Di Tích Sài Gòn
-    participant LLM as Google Gemini 2.5 Flash
-
-    User->>App: "Buổi sáng ở Quận 1 nên tham quan những đâu và ăn gì?"
-    App->>Svc: POST /api/chatbot/messages { message, language: 'vi' }
-    Svc->>DB: Truy vấn thông tin các di tích liên quan (Dinh Độc Lập, Bến Thành...)
-    DB-->>Svc: Trả về tên, địa chỉ, lịch sử, ẩm thực xung quanh
-    Svc->>Svc: Ghép Grounding Context vào System Prompt
-    
-    alt Có mạng & Gemini API sẵn sàng
-        Svc->>LLM: Gọi API gemini-2.5-flash (kèm timeout 8s)
-        LLM-->>Svc: Trả về câu trả lời tự nhiên, thân thiện như hướng dẫn viên
-        Svc-->>App: { provider: 'gemini-rag', answer: '...' }
-    else Gemini lỗi hoặc mất mạng
-        Svc->>Svc: Tự động kích hoạt Local Knowledge Grounded Fallback
-        Svc-->>App: { provider: 'knowledge-grounded', answer: '...' }
+flowchart TB
+    subgraph VIS ["LÀN DU KHÁCH"]
+        direction TB
+        V1(["V1 Quét mã QR hoặc mở link / bật GPS"]) --> V2{"V2 Truy cập từ mã QR?"}
+        V2 -- "Có" --> V3["V3 Xác thực mã QR 24h<br/>kiểm tra ngày và chữ ký"]
+        V2 -- "Không" --> V5
+        V3 --> V4{"V4 Mã QR còn hiệu lực?"}
+        V4 -- "Không" --> V4X["V4x Khóa màn hình<br/>yêu cầu quét mã mới"]
+        V4 -- "Có" --> V4A["V4a Lưu hạn phiên 24 giờ<br/>trên trình duyệt"]
+        V4A --> V5["V5 Ghi nhận lượt truy cập"]
+        V5 --> V6["V6 Tải danh sách POI, Tour, 20 ngôn ngữ"]
+        V6 --> V7["V7 Gửi nhịp tim Heartbeat mỗi 12 giây"]
+        V7 --> V8{"V8 Chọn cách khám phá"}
+        V8 -- "GPS vào vùng Geofence" --> V9["V9 Kiểm tra POI lân cận<br/>và điều kiện chống phát lặp"]
+        V8 -- "Chọn Tour" --> V10["V10 Xem gợi ý / lập lộ trình Tour"]
+        V8 -- "Hỏi AI" --> V11["V11 Hỏi đáp Chatbot Hybrid RAG"]
+        V9 --> V12["V12 Phát âm thanh MP3 / TTS / Web Speech<br/>kèm chạy chữ Karaoke"]
+        V10 --> V12
+        V12 --> V13["V13 Cập nhật phiên nghe<br/>và lưu lịch sử nghe"]
+        V13 --> V14{"V14 Rời trang hoặc quá 24 giờ?"}
+        V11 --> V14
+        V14 -- "Không" --> V7
+        V14 -- "Có" --> V15(["V15 Dừng âm thanh, báo rời trang,<br/>xóa phiên và khóa màn hình"])
     end
-    
-    App-->>User: Hiển thị câu trả lời định dạng Markdown đẹp mắt
+
+    subgraph ADM ["LÀN QUẢN TRỊ VIÊN"]
+        direction TB
+        A1(["A1 Nhập khóa quản trị"]) --> A2{"A2 Khóa hợp lệ?"}
+        A2 -- "Không" --> A2X["A2x Từ chối truy cập 401"]
+        A2 -- "Có" --> A3["A3 Thêm hoặc sửa thông tin POI"]
+        A3 --> A4{"A4 Chồng lấn bán kính<br/>và chưa xác nhận ghi đè?"}
+        A4 -- "Có" --> A5["A5 Trả cảnh báo 409<br/>hiện hộp thoại xác nhận"]
+        A5 -- "Đồng ý" --> A6["A6 Gửi lại kèm xác nhận ghi đè"]
+        A5 -- "Hủy" --> A3
+        A4 -- "Không" --> A7["A7 Lưu POI và ghi nhật ký kiểm toán"]
+        A6 --> A7
+        A7 --> A8["A8 Biên tập thuyết minh 20 ngôn ngữ<br/>và tải lên MP3"]
+        A8 --> A9["A9 Giám sát KPI Live TTL 45 giây<br/>và bản đồ Live Radar"]
+        A9 --> A10["A10 Xem và xuất nhật ký kiểm toán CSV"]
+    end
+
+    V7 -. "Dữ liệu hiện diện" .-> A9
+    A8 -. "Nội dung mới" .-> V6
 ```
 
-- **Cơ chế Hybrid RAG (Retrieval-Augmented Generation)**:
-  - Khi du khách hỏi, hệ thống **không** gửi câu hỏi trơ trọi cho AI.
-  - `ChatbotService` quét qua cơ sở dữ liệu 13 di tích Sài Gòn, tìm ra các điểm liên quan nhất đến câu hỏi (theo tên, quận, loại hình, ẩm thực).
-  - Đóng gói dữ liệu di tích chính xác này thành **Ngữ cảnh tin cậy (Grounding Knowledge)** gửi kèm câu hỏi cho Gemini. Nhờ đó, AI trả lời chuẩn xác 100% về giờ mở cửa, địa chỉ, sự kiện lịch sử Sài Gòn, triệt tiêu hoàn toàn hiện tượng "ảo giác" (hallucination).
-- **Cơ chế xoay vòng Model (Model Rotation) & Fallback 3 lớp**:
-  - Hệ thống tự động xoay vòng qua danh sách model: `gemini-2.5-flash` $\rightarrow$ `gemini-3.1-flash-lite` $\rightarrow$ `gemini-3.8-flash` $\rightarrow$ `gemini-flash-latest`.
-  - Nếu tất cả model đều bị nghẽn mạng hoặc hết hạn mức, `ChatbotService` tự động chuyển sang lớp **Local Knowledge-Grounded Fallback**, tổng hợp câu trả lời từ dữ liệu nội bộ trong CSDL và gửi về cho du khách, đảm bảo dịch vụ không bao giờ bị "chết".
+### 3.2. Bảng ánh xạ từng bước Activity vào file xử lý thực tế
+
+**Làn Du khách (`V1–V15`)**
+
+| Bước | Mô tả luồng xử lý | API Endpoint | File xử lý thực tế (Frontend & Backend) |
+| :-: | :--- | :--- | :--- |
+| V1 | Tạo và hiển thị mã QR kèm IP LAN/HTTPS và token theo ngày; du khách quét mở ứng dụng | `GET /api/access-pass/daily-qr`, `GET /api/system/network-info` | **FE:** `demo/qr.html`, `demo/admin.html`, `demo/api-client.js`<br/>**BE:** `backend/src/access-pass/access-pass.controller.ts`, `backend/src/access-pass/access-pass.service.ts`, `backend/src/app.controller.ts` |
+| V2 | Đọc tham số trên URL để nhận biết lượt truy cập đến từ mã QR hay truy cập trực tiếp | — | **FE:** `demo/index.html` |
+| V3 | Gửi thông tin ngày và chữ ký của mã QR lên máy chủ để xác thực hiệu lực 24 giờ | `POST /api/access-pass/verify-qr` | **FE:** `demo/index.html`, `demo/api-client.js`<br/>**BE:** `backend/src/access-pass/access-pass.controller.ts`, `backend/src/access-pass/access-pass.service.ts` |
+| V4 / V4x | Nếu mã QR sai hoặc hết hạn: báo rời trang, xóa thông tin phiên cũ và khóa giao diện | — | **FE:** `demo/index.html` |
+| V4a | Nếu mã QR hợp lệ: lưu mốc thời gian hết hạn 24 giờ vào bộ nhớ cục bộ của trình duyệt | — | **FE:** `demo/index.html` |
+| V5 | Ghi nhận một sự kiện truy cập hệ thống kèm nguồn (`QR`, `TOUR`, `DIRECT`) và thiết bị | `POST /api/access-events` | **FE:** `demo/index.html`, `demo/api-client.js`<br/>**BE:** `backend/src/access-event/access-event.controller.ts`, `backend/src/access-event/access-event.service.ts`, `backend/src/access-event/access-event.repository.ts` |
+| V6 | Tải trọn gói 13 POI, 3 lộ trình Tour và danh mục 20 ngôn ngữ; tự động chọn điểm & ngôn ngữ theo QR | `GET /api/pois/bootstrap`, `GET /api/languages` | **FE:** `demo/index.html`, `demo/api-client.js`<br/>**BE:** `backend/src/poi/poi.controller.ts`, `backend/src/poi/poi.service.ts`, `backend/src/poi/poi.repository.ts`, `backend/src/translation/translation.controller.ts`, `backend/src/translation/translation.service.ts`, `backend/src/translation/translation.repository.ts` |
+| V7 | Cứ 12 giây gửi định kỳ tọa độ, POI đang đứng và trạng thái đang phát âm thanh về máy chủ | `POST /api/listening-events/heartbeat` | **FE:** `demo/index.html`, `demo/api-client.js`<br/>**BE:** `backend/src/listening/listening.controller.ts`, `backend/src/listening/listening.service.ts`, `backend/src/listening/listening.repository.ts` |
+| V8 | Đọc GPS thật (trên HTTPS), dùng GPS giả lập hoặc bật chế độ đi bộ mô phỏng (Auto-Walk) | — | **FE:** `demo/index.html` |
+| V9 | Kiểm tra các điểm trong vùng Geofence, áp dụng ngưỡng reset 1,5× bán kính để chống phát lặp và đếm ngược 3 giây khi đổi điểm | `GET /api/pois/nearby`, `GET /api/geo/trigger-candidates` | **FE:** `demo/index.html`, `demo/api-client.js`<br/>**BE:** `backend/src/poi/poi.controller.ts`, `backend/src/poi/poi.service.ts`, `backend/src/poi/poi.repository.ts`, `backend/src/geo/geo.controller.ts`, `backend/src/geo/geo.service.ts`, `backend/src/geo/geo.repository.ts` |
+| V10 | Tải Tour gợi ý hoặc tính lộ trình đi bộ tùy chỉnh theo danh sách điểm dừng | `GET /api/tours/suggested`, `POST /api/tours/plan` | **FE:** `demo/index.html`, `demo/api-client.js`<br/>**BE:** `backend/src/tour/tour.controller.ts`, `backend/src/tour/tour.service.ts`, `backend/src/tour/tour.repository.ts` |
+| V11 | Gửi câu hỏi du lịch, kiểm soát giới hạn tần suất (20 câu/phút/IP) và trả lời bằng Gemini RAG hoặc dự phòng | `POST /api/chatbot/messages` | **FE:** `demo/index.html`, `demo/api-client.js`<br/>**BE:** `backend/src/auth/rate-limit.guard.ts`, `backend/src/chatbot/chatbot.controller.ts`, `backend/src/chatbot/chatbot.service.ts`, `backend/src/poi/poi.repository.ts` |
+| V12 | Chọn nguồn phát (MP3 tĩnh → giọng thiết bị / Proxy TTS → Web Speech) và chạy chữ Karaoke theo tiến độ | `GET /api/pois/tts` | **FE:** `demo/index.html`<br/>**BE:** `backend/src/poi/poi.controller.ts`, `backend/src/poi/poi.service.ts` |
+| V13 | Đóng mọi phiên nghe đang mở trước đó của du khách, mở phiên mới và lưu sự kiện hoàn tất khi nghe xong | `POST /api/listening-events/session/start`, `/session/end`, `POST /api/listening-events` | **FE:** `demo/index.html`, `demo/api-client.js`<br/>**BE:** `backend/src/listening/listening.controller.ts`, `backend/src/listening/listening.service.ts`, `backend/src/listening/listening.repository.ts` |
+| V14 | Kiểm tra định kỳ mỗi 30 giây và lúc quay lại tab xem phiên 24 giờ đã hết hạn chưa | — | **FE:** `demo/index.html` |
+| V15 | Dừng âm thanh, đóng phiên nghe đang mở, tắt trạng thái online và hiện màn hình yêu cầu quét lại QR (hoặc khi đóng tab) | `POST /api/listening-events/leave` | **FE:** `demo/index.html`, `demo/api-client.js`<br/>**BE:** `backend/src/listening/listening.controller.ts`, `backend/src/listening/listening.service.ts`, `backend/src/listening/listening.repository.ts` |
+
+**Làn Quản trị viên (`A1–A10`)**
+
+| Bước | Mô tả luồng xử lý | API Endpoint | File xử lý thực tế (Frontend & Backend) |
+| :-: | :--- | :--- | :--- |
+| A1 | Quản trị viên nhập khóa và lưu tạm ở trình duyệt để đính kèm header xác thực ở mọi yêu cầu | — | **FE:** `demo/admin.html`, `demo/api-client.js` |
+| A2 / A2x | Đối chiếu header `x-admin-key` với cấu hình máy chủ; từ chối HTTP 401 nếu sai khóa | — | **BE:** `backend/src/admin/admin-key.guard.ts` |
+| A3 | Nhập thông tin POI mới (hoặc kéo thả tọa độ trên bản đồ) và gửi yêu cầu tạo | `POST /api/admin/pois` | **FE:** `demo/admin.html`, `demo/api-client.js`<br/>**BE:** `backend/src/admin/admin.controller.ts`, `backend/src/admin/admin.service.ts`, `backend/src/poi/dto.ts` |
+| A4 | Tính khoảng cách Haversine đến toàn bộ POI hiện có và kiểm tra điều kiện giao/nằm trong bán kính | — | **BE:** `backend/src/poi/poi-overlap.ts`, `backend/src/poi/poi.repository.ts` |
+| A5 | Nếu có chồng lấn và chưa xác nhận ghi đè: trả HTTP 409 kèm thông tin POI cũ để trình duyệt hỏi xác nhận | — | **BE:** `backend/src/poi/poi-overlap.ts`<br/>**FE:** `demo/admin.html` |
+| A6 | Nếu Quản trị viên chọn Đồng ý: gửi lại yêu cầu kèm cờ xác nhận ghi đè để bỏ qua bước chặn | `POST /api/admin/pois` | **FE:** `demo/admin.html`<br/>**BE:** `backend/src/poi/poi-overlap.ts`, `backend/src/admin/admin.service.ts` |
+| A7 | Ghi bản ghi POI mới vào PostgreSQL và tự động lưu vết thao tác vào bảng kiểm toán | — | **BE:** `backend/src/admin/admin.repository.ts` |
+| A8 | Cập nhật nội dung thuyết minh theo từng ngôn ngữ hoặc tải tệp âm thanh MP3 (tối đa 15 MB) | `PUT /api/admin/pois/:id/narrations`, `POST /api/admin/pois/:id/audio` | **FE:** `demo/admin.html`, `demo/api-client.js`<br/>**BE:** `backend/src/admin/admin.controller.ts`, `backend/src/admin/admin.service.ts`, `backend/src/admin/admin.repository.ts` |
+| A9 | Tự động làm mới mỗi 3 giây, đồng bộ 4 thẻ KPI trực tuyến và bản đồ Live Radar từ một nguồn chuẩn | `GET /api/admin/stats` (và `/overview`, `/dashboard`, `/live`) | **FE:** `demo/admin.html`, `demo/api-client.js`<br/>**BE:** `backend/src/admin/admin.controller.ts`, `backend/src/admin/admin.service.ts`, `backend/src/admin/admin.repository.ts`, `backend/src/admin/live-metrics.ts` |
+| A10 | Hiển thị lịch sử thao tác quản trị và xuất tệp CSV chuẩn UTF-8 BOM | `GET /api/admin/audit-events` | **FE:** `demo/admin.html`, `demo/api-client.js`<br/>**BE:** `backend/src/admin/admin.controller.ts`, `backend/src/admin/admin.service.ts`, `backend/src/admin/admin.repository.ts` |
 
 ---
 
-### 5.4. Luồng 4: Quản trị viên CRUD Địa Điểm, Upload Audio & Nhật Ký Kiểm Toán (Audit Logs)
+## 4. GIẢI THÍCH CHI TIẾT CƠ CHẾ HOẠT ĐỘNG CÁC CHỨC NĂNG CỐT LÕI
 
-- **Bảo vệ bằng khóa quản trị (`x-admin-key`)**: Mọi endpoint quản trị trong `AdminController` đều được chặn và kiểm tra bởi `AdminKeyGuard`. Request không có header `x-admin-key` hợp lệ sẽ bị từ chối `401 Unauthorized`.
-- **Upload File Âm Thanh Thuyết Minh**:
-  - Endpoint `POST /api/admin/upload-audio` hoặc `POST /api/admin/pois/:id/audio` nhận file nhị phân qua `multipart/form-data`.
-  - Kiểm tra định dạng nghiêm ngặt: Chỉ chấp nhận audio (`.mp3`, `.wav`, `.ogg`, `.m4a`), giới hạn dung lượng $\le 15\text{MB}$.
-  - File được lưu vào thư mục `backend/uploads/` và đường dẫn tĩnh `/uploads/...` được cập nhật tự động vào bảng `Narration` theo đúng mã ngôn ngữ.
-- **Nhật ký kiểm toán tự động (Audit Trail) & Xuất CSV**:
-  - Mọi thao tác `CREATE_POI`, `UPDATE_POI`, `TOGGLE_POI_STATUS`, `DELETE_POI`, `UPLOAD_AUDIO` đều tự động ghi một bản ghi vào bảng `AuditEvent` gồm: Thời gian thực, hành động, loại thực thể, mã thực thể, người thực hiện và dữ liệu thay đổi.
-  - Trên màn hình `admin.html`, Quản trị viên có thể xem bảng nhật ký kiểm toán trực quan và bấm nút **📤 Xuất CSV Audit Logs** để tải file báo cáo về máy tính phục vụ thanh tra.
+### 4.1. Định vị GPS và Geofencing (PostGIS + Haversine dự phòng)
+
+- **Luồng Input → Xử lý → Output:** Đầu vào là tọa độ `(lat, lng)` của du khách, mã ngôn ngữ và danh sách các POI đã phát trong phiên. Phía trình duyệt (`demo/index.html`) tính khoảng cách để cập nhật giao diện ngay lập tức, đồng thời gửi truy vấn lên máy chủ (`backend/src/poi/poi.service.ts` và `backend/src/poi/poi.repository.ts`). Đầu ra trả về điểm cần tự động phát và danh sách các điểm được phép phát lại.
+- **Cách tính khoảng cách:** Tầng truy cập dữ liệu ưu tiên dùng truy vấn không gian PostGIS để lọc và tính khoảng cách trên bề mặt Trái Đất. Nếu môi trường chạy chưa cài extension PostGIS hoặc truy vấn gặp lỗi, hệ thống tự chuyển sang tính bằng công thức Haversine ngay trong mã Backend.
+- **Bán kính kích hoạt và chống lặp (Hysteresis):** Mỗi POI có bán kính kích hoạt riêng từ 40 đến 55 m, và bán kính reset mặc định bằng 1,5 lần bán kính kích hoạt. Khi du khách bước vào vùng kích hoạt của một điểm chưa có trong danh sách đã phát, trình duyệt tự phát và ghi nhận điểm đó vào `sessionStorage`. Điểm này chỉ được gỡ khỏi danh sách để phát lại khi du khách di chuyển ra xa vượt quá ngưỡng 1,5 lần bán kính. Ngoài ra còn có thời gian chờ (cooldown) giữa hai lần phát tự động và hộp đếm ngược 3 giây nếu du khách bước vào điểm mới trong lúc đang nghe bài khác.
+- **Lưu ý bảo mật trình duyệt:** GPS thật chỉ hoạt động khi trang mở qua HTTPS hoặc `localhost`. Khi truy cập qua HTTP trong mạng LAN, `demo/index.html` tự chuyển sang vị trí mô phỏng; người dùng có thể dùng danh sách chọn điểm giả lập hoặc chế độ đi bộ mô phỏng (Auto-Walk).
+
+### 4.2. Cảnh báo chồng lấn bán kính khi thêm POI (`backend/src/poi/poi-overlap.ts`)
+
+- **Luồng Input → Xử lý → Output:** Khi Quản trị viên tạo POI mới qua `POST /api/admin/pois`, `backend/src/admin/admin.service.ts` lấy tọa độ và bán kính của toàn bộ POI hiện có trong cơ sở dữ liệu rồi kiểm tra qua `backend/src/poi/poi-overlap.ts`.
+- **Điều kiện phát hiện chồng lấn:** Tính khoảng cách Haversine `d` từ POI mới đến từng POI cũ; coi là chồng lấn nếu POI mới nằm lọt trong bán kính POI cũ (`d <= bán kính cũ`) hoặc hai vòng tròn giao nhau (`d < bán kính cũ + bán kính mới`, mặc định bán kính mới là 50 m nếu bỏ trống).
+- **Xử lý xác nhận hai bước:**
+  1. Ở lần gửi đầu tiên với cờ xác nhận bằng `false`, nếu phát hiện chồng lấn, máy chủ từ chối với mã HTTP `409` (`OVERLAPPING_POI_RADIUS`), trả kèm khoảng cách thực tế và thông tin POI cũ gần nhất bị chồng lên.
+  2. Giao diện `demo/admin.html` (nhận phản hồi lỗi chi tiết từ `demo/api-client.js`) hiển thị hộp thoại xác nhận cho Quản trị viên. Nếu chọn **Hủy**, form được giữ nguyên để chỉnh lại tọa độ hoặc bán kính; nếu chọn **Đồng ý**, trình duyệt gửi lại yêu cầu kèm cờ xác nhận bằng `true` để lưu bình thường (POI mới được cấp định danh mới tự động nên không gây lỗi trùng khóa).
+
+### 4.3. Hệ thống Mã QR hiệu lực 24 giờ và tự động đăng xuất (`backend/src/access-pass/`)
+
+- **Cơ chế ký và xác thực theo ngày:** `backend/src/access-pass/access-pass.service.ts` dùng thuật toán `HMAC-SHA256` với khóa bí mật cấu hình qua biến `QR_TOKEN_SECRET` để ký chuỗi gắn với mã POI và ngày hiện tại theo múi giờ Việt Nam (`Asia/Ho_Chi_Minh`, định dạng `YYYY-MM-DD`). Khi xác thực, máy chủ kiểm tra định dạng ngày, đối chiếu ngày của mã QR với ngày hiện tại (không quá 24 giờ kể từ 00:00), rồi so sánh chữ ký bằng `crypto.timingSafeEqual` để chống tấn công dò thời gian.
+- **Tạo và tự động đổi mã qua ngày mới:** Trang `demo/qr.html` và tab QR Studio trong `demo/admin.html` gọi `GET /api/access-pass/daily-qr` để lấy token kèm số giây còn lại tới 00:00 hôm sau (`ttlSeconds`), gắn vào URL mã QR cùng với địa chỉ IP LAN hoặc HTTPS lấy từ `backend/src/app.controller.ts`. Giao diện hiển thị ngày hiệu lực và chạy bộ đếm ngược mỗi 1 giây; ngay khi đồng hồ về `00:00:00`, trang tự động gọi lại API để làm mới hình ảnh mã QR mà không cần tải lại trình duyệt.
+- **Kiểm tra phiên và tự động đăng xuất sau 24 giờ:** Khi du khách mở `demo/index.html` từ liên kết QR, trang gọi `POST /api/access-pass/verify-qr`. Nếu mã không hợp lệ hoặc đã sang ngày mới (`QR_EXPIRED`), giao diện hiện lớp phủ khóa toàn bộ thao tác. Nếu hợp lệ, mốc hết hạn sau 24 giờ được lưu vào `localStorage`. Một bộ kiểm tra định kỳ mỗi 30 giây (và khi người dùng mở lại tab) đối chiếu đồng hồ hiện tại với mốc hết hạn; khi vượt quá 24 giờ, trình duyệt lập tức dừng âm thanh đang phát, gửi tín hiệu rời trang về máy chủ, xóa dữ liệu phiên cục bộ và hiển thị màn hình yêu cầu quét lại mã QR mới.
+
+### 4.4. Thuyết minh 20 ngôn ngữ, TTS Proxy và chạy chữ Karaoke
+
+- **Dữ liệu và lọc giọng đọc:** 20 ngôn ngữ được chuẩn hóa trong `backend/prisma/schema.prisma` (bảng `LanguageCatalog`) và lưu bản dịch riêng từng ngôn ngữ cho mỗi di tích trong bảng `Narration`. Trên `demo/index.html`, danh sách giọng đọc chỉ liệt kê các giọng thuộc đúng ngôn ngữ đang chọn.
+- **Thứ tự ưu tiên nguồn phát âm thanh:**
+  1. Tệp MP3 tĩnh do Quản trị viên tải lên (lưu tại `backend/uploads/audio` và phục vụ qua `/uploads/`).
+  2. Nếu người dùng chọn đích danh một giọng đọc có sẵn trên thiết bị thì dùng Web Speech API cục bộ.
+  3. Mặc định (hoặc với các ngôn ngữ thiết bị không có giọng sẵn) sẽ phát qua Proxy `GET /api/pois/tts` do `backend/src/poi/poi.service.ts` xử lý: chuẩn hóa mã ngôn ngữ, cắt văn bản theo dấu câu thành các đoạn tối đa 175 ký tự, lấy luồng MP3 từ dịch vụ Google Translate TTS rồi ghép lại thành một luồng duy nhất trả về trình duyệt.
+  4. Khi Proxy TTS gặp lỗi hoặc mất mạng, trình duyệt tự chuyển về Web Speech API cục bộ.
+- **Đồng bộ Karaoke:** Văn bản thuyết minh được tách thành từng câu hoàn chỉnh (hỗ trợ cả dấu câu Á Đông). Trong quá trình phát, bộ đếm tiến độ tính phần trăm thời gian đã trôi qua so với thời lượng ước tính của điểm để tô sáng và tự động cuộn tới câu tương ứng; du khách có thể bấm trực tiếp vào câu bất kỳ hoặc kéo thanh sóng âm để chuyển đoạn.
+
+### 4.5. Trợ lý ảo Chatbot AI Hybrid RAG (`backend/src/chatbot/`)
+
+- **Kiểm soát tần suất và truy xuất ngữ cảnh:** Yêu cầu tới `POST /api/chatbot/messages` đi qua `backend/src/auth/rate-limit.guard.ts` để giới hạn tối đa 20 câu hỏi mỗi phút cho mỗi địa chỉ IP. Sau đó `backend/src/chatbot/chatbot.service.ts` tách từ khóa từ câu hỏi, truy vấn danh sách POI đã xuất bản (`PUBLISHED`) kèm bản thuyết minh từ `backend/src/poi/poi.repository.ts`, chấm điểm theo tên, mô tả và địa chỉ để chọn ngữ cảnh phù hợp nhất đưa vào prompt (kèm thông tin các tuyến tour gợi ý).
+- **Xoay vòng model và cơ chế dự phòng:** Hệ thống đọc `GEMINI_API_KEY` từ file `.env`, gửi prompt lần lượt qua danh sách model Gemini Flash (`gemini-2.5-flash` → `gemini-3.1-flash-lite` → `gemini-3.8-flash` → `gemini-flash-latest`) với thời gian chờ tối đa 9 giây mỗi lượt. Nếu không có khóa API hoặc cả 4 model đều lỗi/hết hạn mức/timeout, Chatbot tự chuyển sang trả lời từ dữ liệu thuyết minh có sẵn trong cơ sở dữ liệu (hoặc câu hướng dẫn mặc định nếu không khớp di tích nào), giúp khung chat trên `demo/index.html` không bị lỗi trống phản hồi.
+
+### 4.6. Giám sát trực tuyến thời gian thực (`backend/src/admin/live-metrics.ts`)
+
+- **Nhịp tim hiện diện và đóng phiên cũ:** Cứ mỗi 12 giây (và khi đổi vị trí), `demo/index.html` gửi nhịp tim vị trí kèm trạng thái đang phát âm thanh lên `backend/src/listening/listening.controller.ts`. Để tránh một du khách tạo ra nhiều phiên `PLAYING` chồng chất khi chuyển điểm hoặc bấm nghe lại, `backend/src/listening/listening.service.ts` và `backend/src/listening/listening.repository.ts` luôn đóng toàn bộ phiên đang mở trước đó của cùng du khách trước khi tạo phiên mới, đồng thời đóng cả phiên nghe lẫn tắt cờ trực tuyến khi nhận tín hiệu rời trang (`leave`).
+- **Một nguồn tính chuẩn duy nhất (TTL 45 giây):** Toàn bộ chỉ số trực tuyến được tính tập trung trong `backend/src/admin/live-metrics.ts` dựa trên cùng tập du khách còn tín hiệu trong 45 giây gần nhất (`LIVE_TTL_SECONDS = 45`) và đếm duy nhất theo từng `visitorId`:
+  - `onlineVisitors`: số du khách trực tuyến duy nhất còn hạn 45 giây.
+  - `liveListeners`: số du khách thuộc tập đang online có phiên `PLAYING` còn hạn 45 giây — do chỉ đếm trên tập đã online nên luôn đảm bảo `liveListeners <= onlineVisitors`.
+  - `preparingSessions`: số du khách đang ở trạng thái chuẩn bị phát (`PREPARING`).
+  - `walkingVisitors`: phần chênh lệch `max(0, onlineVisitors - liveListeners)`, thể hiện số người đang xem bản đồ hoặc di chuyển giữa các điểm.
+  - `hottestPoi`: điểm di tích tập trung nhiều du khách trực tuyến nhất.
+- **Đồng bộ giao diện và dữ liệu mẫu:** Cả API thống kê tổng quan lẫn API giám sát trực tuyến của `backend/src/admin/admin.controller.ts` đều trả về cùng bộ số liệu này để `demo/admin.html` hiển thị khớp nhau tuyệt đối trên cả Dashboard lẫn Live Radar. Đồng thời `backend/prisma/seed.ts` không tạo phiên `PLAYING` hay người dùng online giả lập.
 
 ---
 
-## 6. HƯỚNG DẪN CÀI ĐẶT, KẾT NỐI ĐIỆN THOẠI & KIỂM THỬ (CHEAT SHEET)
+## 5. HƯỚNG DẪN CÀI ĐẶT, CHẠY THỬ & KIỂM THỬ
 
-### 6.1. Chạy nhanh toàn bộ bằng Docker (Khuyên dùng)
-Chỉ cần cài đặt [Docker Desktop](https://www.docker.com/products/docker-desktop/) và chạy lệnh sau tại thư mục gốc:
+### 5.1. Chạy toàn bộ hệ thống bằng Docker (khuyến nghị)
+
+Yêu cầu máy tính đã cài Docker Desktop. Có thể tạo file `.env` ở thư mục gốc để cấu hình `GEMINI_API_KEY` và `SERVER_LAN_IP` (IP Wi-Fi thật của máy chủ, mặc định `192.168.1.6`).
 
 ```powershell
-# Khởi động toàn bộ CSDL PostGIS, Backend NestJS và Web Nginx
-docker compose up -d --build
+cd D:\1_eda\DA_CNPM
+docker compose up -d --build        # Khởi động 3 container: db, api, web (tự migrate và seed dữ liệu mẫu)
+docker compose ps                   # Kiểm tra trạng thái 3 container
+docker compose logs -f api          # Theo dõi log máy chủ Backend
+docker compose down                 # Dừng hệ thống
 ```
-Sau khi chạy xong:
-- 📱 Ứng dụng Du khách: `http://localhost:8080/index.html` (hoặc `http://localhost:3000/index.html`)
-- 🖨️ Kiosk In Standee QR: `http://localhost:8080/qr.html`
-- 📊 Quản trị viên Admin: `http://localhost:8080/admin.html` (Admin Key: `local-admin-key-change-me`)
-- 📚 Tài liệu Swagger API: `http://localhost:3000/docs`
 
----
+Sau khi sửa mã nguồn trong `backend/src/`, chạy lại `docker compose up -d --build api` để container nạp bản mới.
 
-### 6.2. Chạy trực tiếp trên máy không dùng Docker (Development Mode)
+| Đường dẫn truy cập | Mô tả |
+| :--- | :--- |
+| `http://localhost:8080/index.html` | Giao diện Du khách (qua Nginx Reverse Proxy) |
+| `http://localhost:8080/qr.html` | Giao diện Standee tạo và hiển thị mã QR |
+| `http://localhost:8080/admin.html` | Giao diện Quản trị viên (khóa mặc định môi trường dev: `local-admin-key-change-me`) |
+| `http://localhost:3000/docs` | Tài liệu API tương tác Swagger |
+| `http://localhost:3000/api/health` | Kiểm tra trạng thái sống của API và kết nối PostgreSQL |
+
+### 5.2. Chạy cục bộ Backend không qua Docker
 
 ```powershell
-# Bước 1: Di chuyển vào thư mục backend và cài đặt thư viện
 cd backend
 npm install
-
-# Bước 2: Sinh mã Prisma Client và chạy migration
-npx prisma generate
-npx prisma migrate deploy
-
-# Bước 3: Nạp 13 POI Sài Gòn, 260 thuyết minh và 3 Tour vào CSDL
-npx tsx prisma/seed.ts
-
-# Bước 4: Khởi chạy máy chủ Backend ở chế độ Watch
-npm run start:dev
+# Bảo đảm có PostgreSQL (kèm PostGIS) và cấu hình DATABASE_URL trong backend/.env theo .env.example
+npm run db:setup        # Đẩy schema vào DB và nạp dữ liệu mẫu từ prisma/seed.ts
+npm run start:dev       # Khởi chạy Backend tại cổng 3000 (phục vụ luôn giao diện demo/ tại "/")
 ```
 
----
+### 5.3. Bộ lệnh kiểm thử và mốc chuẩn hiện tại
 
-### 6.3. Hướng dẫn kết nối Điện Thoại Thật qua Wi-Fi LAN
+| Lệnh kiểm tra | Mốc chuẩn hiện tại |
+| :--- | :--- |
+| `npm run lint --prefix backend` | **0 errors, 0 warnings** (Oxlint kiểm tra mã nguồn và test) |
+| `npm test --prefix backend` | **71/71 Unit Tests PASS** trên **11 test suites** (Vitest) |
+| `npm run build --prefix backend` | Biên dịch TypeScript sang `dist/` thành công |
+| `node demo/test-api-client.js` | **8/8 tests PASS** cho lớp `demo/api-client.js` |
+| `npm run test:e2e --prefix backend` | Kiểm thử tích hợp End-to-End (`backend/test/app.e2e-spec.ts`), yêu cầu có PostgreSQL thật |
 
-1. **Xem IP Wi-Fi của máy tính**:
-   Mở PowerShell gõ `ipconfig`, tìm dòng IPv4 của card Wi-Fi (ví dụ: `192.168.1.6`).
-2. **Cấu hình biến môi trường**:
-   Mở file `.env` ở thư mục gốc và đảm bảo có dòng:
-   ```env
-   SERVER_LAN_IP="192.168.1.6"
-   ```
-3. **Mở tường lửa Windows (Firewall)**:
-   Để điện thoại có thể truy cập vào máy tính qua Wi-Fi, chạy lệnh PowerShell sau với quyền Administrator:
-   ```powershell
-   New-NetFirewallRule -DisplayName "Saigon Heritage Web" -Direction Inbound -LocalPort 8080,3000 -Protocol TCP -Action Allow
-   ```
-4. **Trải nghiệm trên điện thoại**:
-   - Kết nối điện thoại vào **cùng mạng Wi-Fi** với máy tính.
-   - Mở trình duyệt trên điện thoại gõ: `http://192.168.1.6:8080/index.html`.
-   - Hoặc mở trang `http://localhost:8080/qr.html` trên máy tính và dùng điện thoại quét mã QR hiển thị trên màn hình.
+Các bài kiểm thử chuyên biệt cho tính năng mới nằm tại `backend/test/poi.service.spec.ts`, `backend/test/admin.service.spec.ts` (chống chồng lấn bán kính), `backend/test/access-pass.service.spec.ts` (token QR 24h) và `backend/test/live-metrics.spec.ts` (một du khách phát nhiều lần chỉ tính 1 người nghe, đồng bộ TTL 45s).
 
 ---
 
-### 6.4. Hướng dẫn chạy HTTPS Tunnel (Để bật GPS chuẩn xác trên Chrome/Safari)
-Trình duyệt di động yêu cầu kết nối an toàn **HTTPS** để cấp quyền định vị GPS độ chính xác cao. Bạn có thể dùng Cloudflare Tunnel miễn phí không cần mở cổng modem:
+## 6. HƯỚNG DẪN DEMO THỰC TẾ TRÊN ĐIỆN THOẠI (CLOUDFLARE TUNNEL HTTPS)
+
+Trình duyệt điện thoại chỉ cho phép truy cập định vị GPS thật trên giao thức **HTTPS** (hoặc `localhost`). Do đó khi mang đi demo thực tế ngoài mạng nội bộ hoặc cần test GPS thật trên điện thoại 4G/Wi-Fi, cần mở đường hầm HTTPS bằng Cloudflare Tunnel:
 
 ```powershell
-# Tải cloudflared và chạy lệnh tạo đường hầm HTTPS
-cloudflared tunnel --url http://localhost:8080
-```
-Terminal sẽ cung cấp một đường link dạng `https://xxxx.trycloudflare.com`. Du khách ở bất kỳ đâu chỉ cần mở link này là có đầy đủ HTTPS, GPS định vị vệ tinh và nghe thuyết minh mượt mà 100%.
+# Cửa sổ 1: Đảm bảo hệ thống đang chạy
+docker compose up -d --build
 
----
-
-### 6.5. Lệnh chạy Kiểm Thử & Kiểm Tra Mã Nguồn
-
-```powershell
-# 1. Chạy 61 Unit Tests (Vitest)
-npm test --prefix backend
-
-# 2. Kiểm tra chất lượng mã nguồn (Oxlint - 0 warning, 0 error)
-npm run lint --prefix backend
-
-# 3. Build kiểm tra biên dịch TypeScript
-npm run build --prefix backend
-
-# 4. Chạy kiểm thử độc lập cho api-client.js
-node demo/test-api-client.js
+# Cửa sổ 2: Mở đường hầm HTTPS trỏ vào cổng 8080 của Nginx
+npx cloudflared tunnel --url http://localhost:8080
+# Sao chép đường dẫn https://xxxx.trycloudflare.com xuất hiện trên màn hình
 ```
 
----
+**Trình tự thao tác demo:**
+1. Trên máy tính, mở `https://xxxx.trycloudflare.com/qr.html` — hệ thống tự nhận tên miền HTTPS làm địa chỉ gốc của mã QR (kiểm tra dòng URL thực tế bên dưới mã QR).
+2. Dùng camera điện thoại (4G hoặc Wi-Fi bất kỳ) quét mã QR để mở `demo/index.html`.
+3. Cấp quyền định vị khi bấm "Dùng GPS thật".
+4. Mở song song `https://xxxx.trycloudflare.com/admin.html` trên máy tính để quan sát số liệu trực tuyến và thao tác quản trị.
 
-## 7. CẨM NANG TRẢ LỜI PHẢN BIỆN ĐỒ ÁN (FAQ CHO HỘI ĐỒNG)
+> Nếu chỉ thử nghiệm nội bộ qua Wi-Fi LAN (HTTP), cần cấu hình biến `SERVER_LAN_IP` trong `.env` đúng với IP của máy chủ để `demo/qr.html` tự thay thế `localhost`. Khi dùng HTTP LAN, điện thoại sẽ tự chuyển sang chế độ GPS giả lập hoặc đi bộ mô phỏng (Auto-Walk).
 
-Dưới đây là 6 câu hỏi kinh điển nhất mà các thầy cô trong Hội đồng phản biện thường đặt ra và gợi ý câu trả lời chuẩn xác, tự tin:
+### Checklist 4 kịch bản demo nhanh cho giảng viên
 
-### ❓ Câu 1: Tại sao nhóm không viết Mobile App bằng Flutter hay React Native mà lại chọn Web App (PWA)?
-> **Trả lời**:  
-> "Dạ thưa Thầy/Cô, đối với nghiệp vụ thuyết minh du lịch tại điểm, **rào cản lớn nhất của du khách là sự ngại ngùng khi phải tải ứng dụng**. Một du khách quốc tế vừa bước đến cổng Dinh Độc Lập sẽ không muốn đứng đợi 10 phút để tải một ứng dụng 200MB trên App Store, đăng ký tài khoản rồi mới được nghe.  
-> Nhóm chọn giải pháp **Progressive Web App (PWA)** kết hợp mã QR: Du khách chỉ cần mở camera điện thoại quét mã là bài thuyết minh lập tức phát trong vòng **1 giây**. Giải pháp này tối ưu hóa tối đa tỷ lệ tiếp cận khách hàng (Conversion Rate) và tương thích ngay lập tức trên 100% dòng máy Android lẫn iOS."
+| STT | Kịch bản | Thao tác thực hiện | Kết quả kỳ vọng |
+| :-: | :--- | :--- | :--- |
+| 1 | **GPS & Thuyết minh 20 ngôn ngữ** | Mở `demo/index.html`, chọn một ngoại ngữ bất kỳ, bật công tắc tự động phát rồi chọn điểm giả lập hoặc bật chế độ đi bộ mô phỏng (Auto-Walk) | Lọt vào bán kính POI thì tự động phát âm thanh đúng ngôn ngữ, chữ Karaoke chạy theo câu; danh sách giọng đọc chỉ hiện giọng thuộc ngôn ngữ đang chọn; đi ra xa hơn 1,5× bán kính rồi quay lại sẽ phát lại được |
+| 2 | **Cảnh báo chồng lấn POI (HTTP 409)** | Mở `demo/admin.html` → POI Editor → "+ Thêm điểm mới", nhập tọa độ trùng hoặc sát một di tích có sẵn (ví dụ Dinh Độc Lập `10.7770, 106.6953`), bấm Lưu | Hiển thị hộp thoại cảnh báo nêu tên POI cũ, khoảng cách và bán kính cũ. Bấm **Hủy** giữ nguyên form; bấm **Đồng ý** gửi lại kèm xác nhận ghi đè, lưu thành công và có log mới trong Audit Logs |
+| 3 | **Mã QR 24h & Tự đăng xuất** | (a) Mở URL QR có `qrDate` ngày cũ hoặc `qrToken` sai.<br/>(b) Mở từ mã QR hợp lệ hôm nay, sau đó trong DevTools chỉnh mốc hết hạn lưu ở `localStorage` lùi về quá khứ và chờ tối đa 30 giây | (a) Giao diện hiện lớp phủ thông báo mã QR đã hết hạn và khóa toàn bộ thao tác.<br/>(b) Âm thanh đang phát lập tức dừng, hệ thống gửi tín hiệu rời trang về Backend và hiện màn hình yêu cầu quét lại mã QR mới |
+| 4 | **Số liệu Live KPI đồng bộ thời gian thực** | Mở song song `demo/admin.html` (tab Dashboard & Live Radar) và `demo/index.html` trên điện thoại; bấm phát một điểm rồi đổi liên tiếp sang điểm khác, sau đó đóng tab điện thoại | Số "Du Khách Đang Trực Tuyến" tăng 1; "Đang Nghe Trực Tiếp (Live)" và "Đang Nghe Thuyết Minh" luôn khớp nhau bằng 1 và không vượt số trực tuyến dù đổi điểm nhiều lần; "Đang Đi Bộ / Tham Quan" bằng hiệu số giữa trực tuyến và đang nghe; khi đóng tab, số lượng trở về 0 ngay sau tín hiệu rời trang hoặc tối đa 45 giây |
 
----
+### Xử lý nhanh các sự cố thường gặp khi demo
 
-### ❓ Câu 2: Thuật toán Geofencing định vị du khách hoạt động thế nào? Sự khác biệt giữa tính toán bằng code và dùng PostGIS trên CSDL?
-> **Trả lời**:  
-> "Dạ thưa Thầy/Cô, hệ thống áp dụng cơ chế định vị không gian 2 lớp:  
-> - **Tại Frontend**: Dùng công thức lượng giác cầu **Haversine** để tính toán khoảng cách liên tục ngay trên trình duyệt mà không cần spam request lên server, giúp tiết kiệm pin điện thoại và giảm tải cho máy chủ.  
-> - **Tại Backend**: Sử dụng extension **PostGIS** của PostgreSQL với hàm `ST_DWithin` và kiểu hình học `GEOGRAPHY(Point, 4326)`. PostGIS sử dụng chỉ mục không gian **R-Tree / GiST Index**, giúp truy vấn các điểm di tích trong bán kính $R$ đạt độ phức tạp $O(\log N)$ thay vì quét tuần tự $O(N)$. Điều này đảm bảo hệ thống có thể phục vụ hàng chục ngàn du khách đồng thời mà không bị nghẽn CSDL."
-
----
-
-### ❓ Câu 3: Làm thế nào hệ thống đảm bảo du khách vẫn nghe được thuyết minh khi đi vào vùng mất sóng 4G hoặc khi API Gemini gặp sự cố?
-> **Trả lời**:  
-> "Dạ thưa Thầy/Cô, hệ thống được thiết kế theo nguyên lý **Graceful Degradation (Suy thoái mượt mà)**:  
-> - **Về âm thanh thuyết minh (3 tầng dự phòng)**: Hệ thống ưu tiên file MP3 thu âm $\rightarrow$ nếu không có thì gọi Backend Cloud TTS Proxy $\rightarrow$ nếu mất mạng hoàn toàn, hệ thống tự động kích hoạt **Web Speech API** chạy trực tiếp bằng bộ tổng hợp giọng nói phần cứng của điện thoại, do đó du khách vẫn nghe thuyết minh bình thường kể cả khi mất sóng.  
-> - **Về Chatbot AI**: Nếu API Gemini bị quá tải hoặc mất kết nối, `ChatbotService` tự động bắt lỗi và chuyển sang tầng **Local Knowledge Grounded Fallback**, tổng hợp câu trả lời từ dữ liệu 13 di tích lưu sẵn trong CSDL nội bộ để phục vụ du khách ngay lập tức mà không báo lỗi sập hệ thống."
-
----
-
-### ❓ Câu 4: Cơ chế hiển thị số du khách trực tuyến (Active Visitors) trên màn hình Admin hoạt động thế nào khi nhóm không dùng WebSocket?
-> **Trả lời**:  
-> "Dạ thưa Thầy/Cô, để hệ thống gọn nhẹ và tiết kiệm tài nguyên máy chủ, nhóm sử dụng kỹ thuật **HTTP Heartbeat Telemetry kết hợp Polling có cửa sổ trượt (Sliding Window)**:  
-> - Mỗi điện thoại du khách gửi một tín hiệu nhịp tim định kỳ mỗi 12 giây (`/api/listening/heartbeat`).  
-> - Phía Admin Dashboard gọi thống kê mỗi 3 giây. CSDL đếm số lượng `visitorId` duy nhất có phát sinh nhịp tim trong vòng 45 giây gần nhất.  
-> - Khi du khách đóng tab hoặc rời khỏi trang, sự kiện `pagehide` kích hoạt `fetch` với cờ `keepalive: true` gửi lệnh `/api/listening/leave`, giúp máy chủ xóa phiên truy cập ngay lập tức. Giải pháp này giúp số liệu hiển thị tức thì, không bị sai lệch mà không cần duy trì hàng ngàn kết nối WebSocket dạng State-full tốn bộ nhớ RAM."
-
----
-
-### ❓ Câu 5: Tại sao Backend lại tách thành 3 tầng (Controller - Service - Repository) thay vì viết chung trong Service như các dự án mẫu NestJS thông thường?
-> **Trả lời**:  
-> "Dạ thưa Thầy/Cô, nhóm áp dụng triệt để nguyên lý **Separation of Concerns (Tách biệt mối quan tâm)** và chuẩn kiến trúc doanh nghiệp:  
-> - **Tầng Controller**: Chỉ chịu trách nhiệm giao tiếp HTTP, validate tham số đầu vào (`DTO`), định tuyến API và phân quyền (`Guard`).  
-> - **Tầng Service**: Nơi chứa toàn bộ luật nghiệp vụ (Business Rules), thuật toán Geofence cooldown, thuật toán RAG Chatbot, logic ghép nối âm thanh TTS. Tầng này hoàn toàn độc lập với nguồn dữ liệu.  
-> - **Tầng Repository**: Đóng gói các câu truy vấn Prisma và PostGIS.  
-> Lợi ích lớn nhất là nhóm có thể viết **Unit Test độc lập 100%** (Mock tầng Repository để test tầng Service) mà không cần phải kết nối CSDL thật, giúp hệ thống đạt độ tin cậy tuyệt đối với 61/61 bài test chạy tự động trong chưa đầy 2 giây."
-
----
-
-### ❓ Câu 6: Dữ liệu đa ngôn ngữ được lưu trữ và tối ưu hóa thế nào để phục vụ 20 thứ tiếng cùng lúc mà không làm phình to bảng dữ liệu?
-> **Trả lời**:  
-> "Dạ thưa Thầy/Cô, nhóm sử dụng mô hình quan hệ chuẩn hóa $1 - N$ giữa bảng `Poi` và bảng `Narration`:  
-> - Thay vì thêm 20 cột cho 20 thứ tiếng vào cùng một bảng `Poi` (gây thưa thớt dữ liệu và khó mở rộng), nhóm tách thành bảng `Narration` riêng biệt với khóa ngoại `poiId` và cột `language`.  
-> - Ràng buộc `@@unique([poiId, language])` đảm bảo tính toàn vẹn dữ liệu.  
-> - Khi du khách chọn ngôn ngữ nào, hệ thống chỉ `JOIN` đúng bản thuyết minh của ngôn ngữ đó, kích thước payload trả về rất nhỏ (chỉ vài KB), giúp ứng dụng load nhanh trên mạng 3G/4G và cho phép ban quản trị bổ sung thêm ngôn ngữ thứ 21, 22 trong tương lai mà không cần phải sửa cấu trúc bảng `Poi` ban đầu."
-
----
-
-*(Tài liệu được biên soạn đồng bộ 100% với mã nguồn dự án Sài Gòn Di Sản. Chúc các bạn bảo vệ đồ án thành công xuất sắc!)*
+| Hiện tượng | Nguyên nhân | Cách khắc phục |
+| :--- | :--- | :--- |
+| Mã QR vẫn chứa `localhost` | Chưa khai báo IP Wi-Fi máy chủ | Đặt `SERVER_LAN_IP` trong `.env` và chạy lại `docker compose up -d --build`, hoặc mở `demo/qr.html` qua link HTTPS Tunnel |
+| Điện thoại không lấy được GPS thật | Đang mở bằng HTTP thường | Chuyển sang truy cập bằng link `https://...trycloudflare.com` |
+| Chatbot chỉ trả lời theo dữ liệu nội bộ | Thiếu `GEMINI_API_KEY`, key hết hạn mức hoặc mạng bị chặn | Kiểm tra khóa trong `.env` và xem cảnh báo trong log container `api` |
+| Trang Admin báo lỗi 401 | Sai khóa quản trị | Nhập lại đúng giá trị `ADMIN_API_KEY` (mặc định dev: `local-admin-key-change-me`) |
+| Sửa `seed.ts` nhưng dữ liệu chưa đổi | Seed chưa chạy lại trên DB hiện có | Chạy `npm run db:seed --prefix backend` hoặc dựng lại container `api` |
