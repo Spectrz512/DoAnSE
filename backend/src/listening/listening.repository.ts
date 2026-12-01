@@ -78,7 +78,26 @@ export class ListeningRepository {
   }
 
   /**
-   * Khởi tạo hoặc cập nhật phiên nghe trực tiếp (ListeningSession).
+   * Đóng toàn bộ các phiên nghe đang mở (PLAYING / PREPARING) của một visitorId.
+   * Đảm bảo mỗi du khách tại một thời điểm chỉ có tối đa 1 phiên đang hoạt động.
+   */
+  async closeActiveSessionsForVisitor(visitorId: string, now: Date = new Date()) {
+    return this.prisma.listeningSession.updateMany({
+      where: {
+        visitorId,
+        status: { in: [ListeningStatus.PREPARING, ListeningStatus.PLAYING] },
+      },
+      data: {
+        status: ListeningStatus.PAUSED,
+        endedAt: now,
+        lastHeartbeatAt: now,
+      },
+    });
+  }
+
+  /**
+   * Khởi tạo phiên nghe trực tiếp (ListeningSession).
+   * Luôn đóng toàn bộ phiên cũ đang mở của cùng visitorId trước khi tạo phiên mới.
    */
   async startSession(data: {
     visitorId: string;
@@ -88,26 +107,7 @@ export class ListeningRepository {
     status?: ListeningStatus;
   }) {
     const now = new Date();
-    const existing = await this.prisma.listeningSession.findFirst({
-      where: {
-        visitorId: data.visitorId,
-        poiId: data.poiId,
-        status: { in: [ListeningStatus.PREPARING, ListeningStatus.PLAYING] },
-      },
-    });
-
-    if (existing) {
-      return this.prisma.listeningSession.update({
-        where: { id: existing.id },
-        data: {
-          language: data.language,
-          mode: data.mode ?? existing.mode,
-          status: data.status ?? ListeningStatus.PLAYING,
-          lastHeartbeatAt: now,
-        },
-        include: { poi: { select: { id: true, name: true } } },
-      });
-    }
+    await this.closeActiveSessionsForVisitor(data.visitorId, now);
 
     return this.prisma.listeningSession.create({
       data: {
@@ -310,11 +310,16 @@ export class ListeningRepository {
   }
 
   async markLeave(visitorId: string) {
+    const now = new Date();
+    // Đồng thời đóng toàn bộ ListeningSession đang mở của visitorId này
+    await this.closeActiveSessionsForVisitor(visitorId, now).catch(() => null);
+
     try {
       return await this.prisma.visitorSession.update({
         where: { visitorId },
         data: {
           isActive: false,
+          isSpeaking: false,
           lastSeenAt: new Date(0),
         },
       });
@@ -323,7 +328,7 @@ export class ListeningRepository {
     }
   }
 
-  getActiveSessions(withinSeconds = 60) {
+  getActiveSessions(withinSeconds = 45) {
     const threshold = new Date(Date.now() - withinSeconds * 1000);
     return this.prisma.visitorSession.findMany({
       where: {

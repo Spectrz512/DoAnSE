@@ -983,42 +983,24 @@ async function main() {
     console.log("✅ Seeded 12 AccessEvents (including today visits) for Dashboard analytics.");
   }
 
+  // Dọn sạch các phiên PLAYING/PREPARING hoặc VisitorSession isActive giả lập nếu còn tồn đọng
+  await prisma.listeningSession.deleteMany({
+    where: { visitorId: { in: ['VIS-LIVE-01', 'VIS-LIVE-02', 'VIS-LIVE-03'] } },
+  });
+  await prisma.visitorSession.deleteMany({
+    where: { visitorId: { in: ['VIS-LIVE-01', 'VIS-LIVE-02', 'VIS-LIVE-03'] } },
+  });
+
+  // Chỉ seed lịch sử phiên đã hoàn tất (COMPLETED), tuyệt đối không seed phiên PLAYING hoặc isActive: true giả
   if ((await prisma.listeningSession.count()) === 0) {
     await prisma.listeningSession.createMany({
       data: [
-        { visitorId: 'VIS-LIVE-01', poiId: 'dinh-doc-lap', language: Language.vi, mode: ListeningMode.AUTO, status: ListeningStatus.PLAYING, startedAt: todaySafeTime(3), lastHeartbeatAt: new Date(), durationSeconds: 95 },
-        { visitorId: 'VIS-LIVE-02', poiId: 'nha-tho-duc-ba', language: Language.en, mode: ListeningMode.AUTO, status: ListeningStatus.PLAYING, startedAt: todaySafeTime(5), lastHeartbeatAt: new Date(), durationSeconds: 72 },
-        { visitorId: 'VIS-LIVE-03', poiId: 'cho-ben-thanh', language: Language.fr, mode: ListeningMode.MANUAL, status: ListeningStatus.PREPARING, startedAt: todaySafeTime(1), lastHeartbeatAt: new Date(), durationSeconds: 12 },
-        { visitorId: 'VIS-LIVE-04', poiId: 'buu-dien-trung-tam', language: Language.ko, mode: ListeningMode.AUTO, status: ListeningStatus.COMPLETED, startedAt: todaySafeTime(25), lastHeartbeatAt: todaySafeTime(22), endedAt: todaySafeTime(22), durationSeconds: 150 },
-        { visitorId: 'VIS-LIVE-05', poiId: 'ben-nha-rong', language: Language.ja, mode: ListeningMode.MANUAL, status: ListeningStatus.COMPLETED, startedAt: todaySafeTime(45), lastHeartbeatAt: todaySafeTime(41), endedAt: todaySafeTime(41), durationSeconds: 185 },
+        { visitorId: 'VIS-HIST-01', poiId: 'buu-dien-trung-tam', language: Language.ko, mode: ListeningMode.AUTO, status: ListeningStatus.COMPLETED, startedAt: todaySafeTime(25), lastHeartbeatAt: todaySafeTime(22), endedAt: todaySafeTime(22), durationSeconds: 150 },
+        { visitorId: 'VIS-HIST-02', poiId: 'ben-nha-rong', language: Language.ja, mode: ListeningMode.MANUAL, status: ListeningStatus.COMPLETED, startedAt: todaySafeTime(45), lastHeartbeatAt: todaySafeTime(41), endedAt: todaySafeTime(41), durationSeconds: 185 },
       ],
     });
-    console.log("✅ Seeded 5 ListeningSessions (PLAYING/PREPARING/COMPLETED) for Live Sessions table.");
+    console.log("✅ Seeded 2 historical COMPLETED ListeningSessions (no fake PLAYING/active sessions).");
   }
-
-  const seedVisitors = [
-    { visitorId: 'VIS-LIVE-01', passCode: 'DEMO-2026', language: Language.vi, deviceInfo: 'Mobile', lastActivePoiId: 'dinh-doc-lap', latitude: 10.7770, longitude: 106.6953, isSpeaking: true, lastSeenAt: new Date(), isActive: true },
-    { visitorId: 'VIS-LIVE-02', passCode: 'TOUR-SAIGON-2026', language: Language.en, deviceInfo: 'Mobile', lastActivePoiId: 'nha-tho-duc-ba', latitude: 10.7798, longitude: 106.6990, isSpeaking: true, lastSeenAt: new Date(), isActive: true },
-    { visitorId: 'VIS-LIVE-03', passCode: 'PASS-VIP-2026', language: Language.fr, deviceInfo: 'Desktop', lastActivePoiId: 'cho-ben-thanh', latitude: 10.7725, longitude: 106.6980, isSpeaking: false, lastSeenAt: new Date(), isActive: true },
-  ];
-  for (const vis of seedVisitors) {
-    await prisma.visitorSession.upsert({
-      where: { visitorId: vis.visitorId },
-      update: {
-        passCode: vis.passCode,
-        language: vis.language,
-        deviceInfo: vis.deviceInfo,
-        lastActivePoiId: vis.lastActivePoiId,
-        latitude: vis.latitude,
-        longitude: vis.longitude,
-        isSpeaking: vis.isSpeaking,
-        lastSeenAt: vis.lastSeenAt,
-        isActive: vis.isActive,
-      },
-      create: vis,
-    });
-  }
-  console.log("✅ Seeded 3 active VisitorSessions for Live Radar.");
 
   if ((await prisma.auditEvent.count()) === 0) {
     await prisma.auditEvent.createMany({

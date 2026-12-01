@@ -38,9 +38,14 @@ import { UpdatePoiStatusDto, UploadAudioDto, type UploadedAudioFile, UpsertNarra
 export class AdminController {
   constructor(private readonly admin: AdminService) {}
 
-  @Get('stats')
+  @Get(['stats', 'overview', 'dashboard'])
   getStats() {
     return this.admin.getStats();
+  }
+
+  @Get('live')
+  getLiveMetrics() {
+    return this.admin.getLiveMetrics();
   }
 
   @Get('audit-events')

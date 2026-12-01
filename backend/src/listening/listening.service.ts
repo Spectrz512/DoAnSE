@@ -63,12 +63,16 @@ export class ListeningService {
   }
 
   /**
-   * Khởi tạo hoặc cập nhật trạng thái bắt đầu phiên nghe trực tiếp (PLAYING hoặc PREPARING).
+   * Khởi tạo phiên nghe trực tiếp (PLAYING hoặc PREPARING).
+   * Bắt buộc đóng toàn bộ phiên cũ đang mở của visitorId trước khi tạo phiên mới.
    */
   async startSession(dto: StartListeningSessionDto) {
     const poi = await this.repository.findPoiById(dto.poiId);
     if (!poi) {
       throw new NotFoundException(`POI with ID [${dto.poiId}] not found`);
+    }
+    if (typeof this.repository.closeActiveSessionsForVisitor === 'function') {
+      await this.repository.closeActiveSessionsForVisitor(dto.visitorId);
     }
     return this.repository.startSession(dto);
   }
@@ -119,17 +123,21 @@ export class ListeningService {
   }
 
   /**
-   * Ghi nhận sự kiện du khách rời trang hoặc đóng tab trình duyệt.
+   * Ghi nhận sự kiện du khách rời trang hoặc đóng tab trình duyệt:
+   * Đồng thời tắt VisitorSession.isActive = false và đóng toàn bộ ListeningSession đang mở.
    */
   async leave(dto: VisitorLeaveDto) {
+    if (typeof this.repository.closeActiveSessionsForVisitor === 'function') {
+      await this.repository.closeActiveSessionsForVisitor(dto.visitorId);
+    }
     await this.repository.markLeave(dto.visitorId);
     return { ok: true, visitorId: dto.visitorId, leftAt: new Date() };
   }
 
   /**
-   * Lấy danh sách du khách đang trực tuyến trong cửa sổ thời gian (mặc định 60s).
+   * Lấy danh sách du khách đang trực tuyến trong cửa sổ thời gian (mặc định 45s).
    */
-  getActiveVisitors(withinSeconds = 60) {
+  getActiveVisitors(withinSeconds = 45) {
     return this.repository.getActiveSessions(withinSeconds);
   }
 

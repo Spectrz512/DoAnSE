@@ -48,6 +48,13 @@ export class AdminService {
     return this.admin.getStats();
   }
 
+  /**
+   * Trả về bộ chỉ số trực tuyến duy nhất (TTL 45s) cho endpoint giám sát live.
+   */
+  getLiveMetrics() {
+    return this.admin.getLiveSnapshot();
+  }
+
   getAuditEvents() {
     return this.admin.listAuditEvents();
   }
