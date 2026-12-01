@@ -38,6 +38,15 @@ export class TourController {
   }
 
   /**
+   * Tính tổng quãng đường (m / km) của một Tour theo thứ tự điểm dừng
+   * GET /api/tours/:id/distance?language=vi
+   */
+  @Get(':id/distance')
+  getDistance(@Param('id') id: string, @Query() query: TourQueryDto) {
+    return this.tours.getDistance(id, query.language);
+  }
+
+  /**
    * UC8: Tải trọn gói dữ liệu Tour ngoại tuyến (Offline Package)
    * GET /api/tours/:id/package?language=vi
    */

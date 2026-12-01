@@ -93,4 +93,20 @@ describe('TourService (UC6 - Route & Time Estimation, UC8 - Offline Package)', (
   it('ném lỗi NotFoundException khi tải package của tour không tồn tại', async () => {
     await expect(service.getPackage('invalid-tour')).rejects.toThrowError('không tồn tại');
   });
+
+  it('tính tổng quãng đường (m / km) và từng chặng của 1 Tour qua getDistance()', async () => {
+    const res = await service.getDistance('tour-1', Language.vi);
+    expect(res.tourId).toBe('tour-1');
+    expect(res.totalStops).toBe(2);
+    expect(res.totalDistanceM).toBeGreaterThan(0);
+    expect(res.totalDistanceKm).toBe(Math.round((res.totalDistanceM / 1000) * 1000) / 1000);
+    expect(res.legs).toHaveLength(1);
+    expect(res.legs[0].fromPoiId).toBe('poi-1');
+    expect(res.legs[0].toPoiId).toBe('poi-2');
+    expect(res.legs[0].distanceMeters).toBeGreaterThan(0);
+  });
+
+  it('ném lỗi NotFoundException khi gọi getDistance() cho tour không tồn tại', async () => {
+    await expect(service.getDistance('invalid-tour')).rejects.toThrowError('Tour not found');
+  });
 });
