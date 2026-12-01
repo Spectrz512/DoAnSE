@@ -22,6 +22,7 @@ import { ListeningModule } from './listening/listening.module.js';
 import { AdminModule } from './admin/admin.module.js';
 import { AccessPassModule } from './access-pass/access-pass.module.js';
 import { AccessEventModule } from './access-event/access-event.module.js';
+import { TtsModule } from './tts/tts.module.js';
 
 @Module({
   imports: [
@@ -39,6 +40,7 @@ import { AccessEventModule } from './access-event/access-event.module.js';
     AdminModule,
     AccessPassModule,
     AccessEventModule,
+    TtsModule,
   ],
   controllers: [AppController],
 })
