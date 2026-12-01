@@ -1094,6 +1094,66 @@ button:active {
   border-color: var(--accent-hover);
 }
 
+/* Audio Engine Live Badge & 2-POI Distance Calculator Bar */
+.audio-engine-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 2px 9px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 700;
+  background: rgba(16, 185, 129, 0.12);
+  color: var(--emerald);
+  border: 1px solid rgba(16, 185, 129, 0.28);
+  transition: all 0.2s ease;
+}
+.audio-engine-badge.mp3 {
+  background: rgba(217, 119, 6, 0.14);
+  color: var(--accent-hover);
+  border-color: rgba(217, 119, 6, 0.35);
+}
+.audio-engine-badge.preparing {
+  background: rgba(37, 99, 235, 0.12);
+  color: #2563EB;
+  border-color: rgba(37, 99, 235, 0.3);
+}
+.poi-distance-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  padding: 10px 16px;
+  background: var(--bg-subtle);
+  border-top: 1px solid var(--border);
+}
+.poi-distance-bar select {
+  flex: 1 1 140px;
+  min-width: 120px;
+  min-height: 38px;
+  font-size: 12.5px;
+}
+.poi-distance-result {
+  display: none;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 8px 16px;
+  background: rgba(16, 185, 129, 0.09);
+  border-top: 1px solid rgba(16, 185, 129, 0.25);
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--text);
+}
+.poi-distance-result.visible {
+  display: flex;
+}
+#pickTwoPoisBtn.active {
+  background: var(--accent);
+  color: #FFF;
+  border-color: var(--accent-hover);
+}
+
 /* ══════════════════════════════════════════════════════════════
    5. WALK MODE (RẢNH TAY - ANTI-GLARE OLED DARK)
 ══════════════════════════════════════════════════════════════ */
@@ -1876,6 +1936,25 @@ article.poi.playing-poi {
           </select>
         </div>
 
+        <!-- Công cụ đo khoảng cách 2 POI bất kỳ trên bản đồ -->
+        <div class="poi-distance-bar" id="poiDistanceTool">
+          <span style="font-size:12px;font-weight:700;color:var(--text-muted);white-space:nowrap;">📏 Đo 2 POI:</span>
+          <select id="distPoiA" aria-label="Chọn điểm A"></select>
+          <span style="font-size:12px;color:var(--text-muted);">↔</span>
+          <select id="distPoiB" aria-label="Chọn điểm B"></select>
+          <button type="button" class="btn-primary" id="calcTwoPoisBtn" onclick="measureTwoPoisDistance()" style="min-height:38px;padding:6px 12px;font-size:12.5px;white-space:nowrap;">
+            📏 Tính khoảng cách
+          </button>
+          <button type="button" class="btn-outline" id="pickTwoPoisBtn" onclick="togglePickTwoPoisMode()" style="min-height:38px;padding:6px 10px;font-size:12px;white-space:nowrap;" title="Bật để chạm lần lượt 2 điểm trên bản đồ">
+            📍 Chọn trên Map
+          </button>
+        </div>
+
+        <div id="distTwoPoisResult" class="poi-distance-result">
+          <span id="distTwoPoisText"></span>
+          <button type="button" class="btn-icon" onclick="clearTwoPoisDistance()" title="Xóa đường đo trên bản đồ" style="min-width:28px;min-height:28px;font-size:12px;">✕</button>
+        </div>
+
         <div id="status" class="radar-status-bar" style="padding:10px 16px;font-size:13px;background:var(--surface);border-top:1px solid var(--border);">
           <span>🔔</span> Sẵn sàng. Chọn GPS giả lập hoặc bấm "Mô phỏng đi bộ" để thử Geofence tự động.
         </div>
@@ -2072,9 +2151,9 @@ article.poi.playing-poi {
   <div class="sheet-expanded-body" id="sheetExpandedBody">
     <!-- Soundwave Seekbar -->
     <div class="waveform-container">
-      <div style="display:flex;align-items:center;justify-content:space-between;font-size:11px;color:var(--text-muted);font-family:var(--font-mono);">
+      <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;font-size:11px;color:var(--text-muted);font-family:var(--font-mono);">
         <span id="waveCurrentTime">00:00</span>
-        <span style="color:var(--emerald);font-weight:700;">● Live Audio Waveform</span>
+        <span id="audioSourceBadge" class="audio-engine-badge">● Live Audio Waveform</span>
         <span id="waveTotalTime">00:25</span>
       </div>
 
@@ -2105,6 +2184,7 @@ article.poi.playing-poi {
         <button onclick="setFastPlaybackRate(0.85)">0.8x</button>
         <button class="active" onclick="setFastPlaybackRate(1.0)">1.0x</button>
         <button onclick="setFastPlaybackRate(1.25)">1.2x</button>
+        <button onclick="setFastPlaybackRate(1.5)">1.5x</button>
       </div>
 
       <button class="btn-outline" id="markVisitedBtn" onclick="toggleCurrentVisited()" style="min-height:40px;font-size:12px;padding:6px 12px;">
@@ -5946,14 +6026,111 @@ function renderMap() {
   });
 }
 
+let isPickTwoPoisMode = false;
+let pickTwoPoisStep = 0;
+let distanceMeasureLine = null;
+
+function togglePickTwoPoisMode() {
+  isPickTwoPoisMode = !isPickTwoPoisMode;
+  pickTwoPoisStep = 0;
+  const btn = $('pickTwoPoisBtn');
+  if (btn) btn.classList.toggle('active', isPickTwoPoisMode);
+  if (isPickTwoPoisMode) {
+    toast('Chạm lần lượt 2 điểm trên bản đồ để đo khoảng cách', '📍');
+  }
+}
+window.togglePickTwoPoisMode = togglePickTwoPoisMode;
+
+function clearTwoPoisDistance() {
+  if (distanceMeasureLine && leafletMap) {
+    try { leafletMap.removeLayer(distanceMeasureLine); } catch {}
+  }
+  distanceMeasureLine = null;
+  const box = $('distTwoPoisResult');
+  if (box) box.classList.remove('visible');
+}
+window.clearTwoPoisDistance = clearTwoPoisDistance;
+
+async function measureTwoPoisDistance() {
+  const idA = $('distPoiA') ? $('distPoiA').value : '';
+  const idB = $('distPoiB') ? $('distPoiB').value : '';
+  const pA = pois.find(x => x.id === idA);
+  const pB = pois.find(x => x.id === idB);
+  if (!pA || !pB) {
+    toast('Vui lòng chọn đủ 2 POI trên bản đồ', '⚠️');
+    return;
+  }
+
+  let meters;
+  let km;
+  let sourceLabel = 'API';
+  if (typeof ApiClient !== 'undefined' && ApiClient.fetchGeoDistance) {
+    const res = await ApiClient.fetchGeoDistance({
+      lat1: pA.lat, lng1: pA.lng,
+      lat2: pB.lat, lng2: pB.lng
+    });
+    if (res.ok && typeof res.meters === 'number') {
+      meters = res.meters;
+      km = res.km;
+    }
+  }
+  if (typeof meters !== 'number') {
+    meters = Math.round(dist(pA.lat, pA.lng, pB.lat, pB.lng) * 100) / 100;
+    km = Math.round((meters / 1000) * 1000) / 1000;
+    sourceLabel = 'Local';
+  }
+
+  const l = ($('lang') && $('lang').value) || 'vi';
+  const nameA = (pA.text && pA.text[l] && pA.text[l][0]) || pA.name;
+  const nameB = (pB.text && pB.text[l] && pB.text[l][0]) || pB.name;
+  const textEl = $('distTwoPoisText');
+  const boxEl = $('distTwoPoisResult');
+  const distText = `${Math.round(meters)} m (${km.toFixed(3)} km)`;
+
+  if (textEl) {
+    textEl.innerHTML = `📏 <b>${nameA}</b> ↔ <b>${nameB}</b>: <span style="color:var(--emerald);font-family:var(--font-mono);">${distText}</span> <span style="font-size:11px;color:var(--text-muted);">(${sourceLabel})</span>`;
+  }
+  if (boxEl) boxEl.classList.add('visible');
+
+  if (leafletMap && typeof L !== 'undefined') {
+    if (distanceMeasureLine) {
+      try { leafletMap.removeLayer(distanceMeasureLine); } catch {}
+    }
+    distanceMeasureLine = L.polyline([[pA.lat, pA.lng], [pB.lat, pB.lng]], {
+      color: '#D97706',
+      weight: 4,
+      opacity: 0.9,
+      dashArray: '8, 6'
+    }).addTo(leafletMap);
+    distanceMeasureLine.bindTooltip(`📏 ${distText}`, { permanent: true, direction: 'center' }).openTooltip();
+    leafletMap.fitBounds(distanceMeasureLine.getBounds(), { padding: [55, 55] });
+  }
+}
+window.measureTwoPoisDistance = measureTwoPoisDistance;
+
 function handlePinClick(id) {
   const p = pois.find(x => x.id === id);
-  if (p) {
-    $('sim').value = p.id;
-    locate(p.lat, p.lng);
-    speak(p.id, true);
-    if (leafletMap) leafletMap.panTo([p.lat, p.lng], { animate: true, duration: 0.6 });
+  if (!p) return;
+
+  if (isPickTwoPoisMode) {
+    if (pickTwoPoisStep === 0) {
+      if ($('distPoiA')) $('distPoiA').value = p.id;
+      pickTwoPoisStep = 1;
+      toast(`Đã chọn Điểm A: ${p.name}. Chạm điểm B trên bản đồ!`, '1️⃣');
+    } else {
+      if ($('distPoiB')) $('distPoiB').value = p.id;
+      pickTwoPoisStep = 0;
+      isPickTwoPoisMode = false;
+      if ($('pickTwoPoisBtn')) $('pickTwoPoisBtn').classList.remove('active');
+      measureTwoPoisDistance();
+    }
+    return;
   }
+
+  $('sim').value = p.id;
+  locate(p.lat, p.lng);
+  speak(p.id, true);
+  if (leafletMap) leafletMap.panTo([p.lat, p.lng], { animate: true, duration: 0.6 });
 }
 window.handlePinClick = handlePinClick;
 
@@ -6361,12 +6538,34 @@ window.skipAudio = skipAudio;
 function setFastPlaybackRate(rate) {
   currentPlaybackRate = rate;
   $('rate').value = rate;
+  if (currentAudioEl) {
+    try { currentAudioEl.playbackRate = rate; } catch {}
+  }
   document.querySelectorAll('.speed-pills button').forEach(b => {
     b.classList.toggle('active', parseFloat(b.textContent) === rate);
   });
   toast(`Tốc độ đọc: ${rate}x`, '⚡');
 }
 window.setFastPlaybackRate = setFastPlaybackRate;
+
+function setAudioSourceBadge(engine, detail = '') {
+  const el = $('audioSourceBadge');
+  if (!el) return;
+  el.classList.remove('mp3', 'preparing');
+  if (engine === 'mp3') {
+    el.classList.add('mp3');
+    el.textContent = detail ? `🎧 Studio MP3 (${detail})` : '🎧 Studio MP3';
+  } else if (engine === 'tts') {
+    el.textContent = '☁️ AI Cloud TTS';
+  } else if (engine === 'speech') {
+    el.textContent = '🗣️ Web Speech';
+  } else if (engine === 'preparing') {
+    el.classList.add('preparing');
+    el.textContent = '⏳ Đang nạp audio...';
+  } else {
+    el.textContent = '● Live Audio Waveform';
+  }
+}
 
 function toggleCurrentVisited() {
   if (!currentPlayingId) return;
@@ -6436,6 +6635,7 @@ function speak(id, manual = false) {
     $('playPauseBtn').textContent = '▶';
     if ($('walkGiantBtnIcon')) $('walkGiantBtnIcon').textContent = '▶';
     $('playerSubStatus').textContent = 'Đã tạm dừng';
+    setAudioSourceBadge('idle');
     status(`⏸ Đã tạm dừng: ${p.name}`);
     broadcastVisitorPresence();
     render();
@@ -6469,6 +6669,9 @@ function speak(id, manual = false) {
   const locTitle = textArr[0];
 
   // Ghi nhận ngay trạng thái PREPARING khi bắt đầu chuẩn bị tải audio (MP3 / Cloud TTS / Web Speech)
+  setAudioSourceBadge('preparing');
+  let activeEngine = 'tts';
+  let activeEngineDetail = '';
   if (typeof ApiClient !== 'undefined' && ApiClient.startListeningSession) {
     activeSessionPromise = activeSessionPromise.then(() => {
       if (seq !== activePlaybackSeq) return;
@@ -6500,6 +6703,7 @@ function speak(id, manual = false) {
     if ($('walkCurrentDist')) $('walkCurrentDist').textContent = dVal !== null ? `${t.badgeNearby || 'Khoảng cách'}: ${formatMeters(dVal)}` : '';
 
     status(`🔊 ${locTitle}`);
+    setAudioSourceBadge(activeEngine, activeEngineDetail);
     renderLiveTranscript(contentToSpeak);
     simulateProgress(p.duration || 6);
 
@@ -6533,6 +6737,7 @@ function speak(id, manual = false) {
     $('playPauseBtn').textContent = '▶';
     if ($('walkGiantBtnIcon')) $('walkGiantBtnIcon').textContent = '▶';
     $('playerSubStatus').textContent = t.playerFinished || 'Đã phát xong';
+    setAudioSourceBadge('idle');
     $('narrationFill').style.width = '100%';
     updateWaveformProgress(100);
 
@@ -6571,6 +6776,7 @@ function speak(id, manual = false) {
     $('playPauseBtn').textContent = '▶';
     if ($('walkGiantBtnIcon')) $('walkGiantBtnIcon').textContent = '▶';
     $('playerSubStatus').textContent = 'Lỗi phát âm thanh';
+    setAudioSourceBadge('idle');
 
     if (typeof ApiClient !== 'undefined' && ApiClient.endListeningSession) {
       activeSessionPromise = activeSessionPromise.then(() =>
@@ -6588,6 +6794,8 @@ function speak(id, manual = false) {
 
   const startSpeechSynthesis = () => {
     if (seq !== activePlaybackSeq) return;
+    activeEngine = 'speech';
+    activeEngineDetail = '';
     if (!window.SpeechSynthesisUtterance) {
       onPlaybackError('Trình duyệt không hỗ trợ phát giọng nói SpeechSynthesis');
       toast('Trình duyệt không hỗ trợ phát giọng nói SpeechSynthesis', '⚠️');
@@ -6633,6 +6841,8 @@ function speak(id, manual = false) {
       || (typeof ApiClient !== 'undefined' && ApiClient.DEFAULT_CONFIG && ApiClient.DEFAULT_CONFIG.baseUrl)
       || '/api';
     const proxyTtsUrl = `${baseUrl}/pois/tts?lang=${encodeURIComponent(lang)}&text=${encodeURIComponent(contentToSpeak)}`;
+    activeEngine = 'tts';
+    activeEngineDetail = '';
 
     const audioEl = new Audio(proxyTtsUrl);
     audioEl.playbackRate = currentPlaybackRate;
@@ -6681,6 +6891,8 @@ function speak(id, manual = false) {
     const resolvedUrl = uploadedAudioUrl.startsWith('/')
       ? apiBase.replace(/\/api\/?$/, '') + uploadedAudioUrl
       : uploadedAudioUrl;
+    activeEngine = 'mp3';
+    activeEngineDetail = uploadedAudioUrl.includes('/uploads/audio-v2') ? 'audio-v2' : 'uploads';
     const audioEl = new Audio(resolvedUrl);
     audioEl.playbackRate = currentPlaybackRate;
     currentAudioEl = audioEl;
@@ -6716,6 +6928,7 @@ function togglePlayPause() {
     $('playPauseBtn').textContent = '▶';
     if ($('walkGiantBtnIcon')) $('walkGiantBtnIcon').textContent = '▶';
     $('playerSubStatus').textContent = 'Đã tạm dừng';
+    setAudioSourceBadge('idle');
     broadcastVisitorPresence();
     render();
   } else {
@@ -7119,11 +7332,25 @@ window.savePoi = id => {
 function updateSimDropdown() {
   const l = $('lang').value || 'vi';
   const t = UI_STRINGS[l] || UI_STRINGS.vi;
-  $('sim').innerHTML = `<option value="">${t.simPrompt}</option>` +
-    pois.map(p => {
-      const locName = (p.text && p.text[l] && p.text[l][0]) || p.name;
-      return `<option value="${p.id}">${locName}</option>`;
-    }).join('');
+  const optionsHtml = pois.map(p => {
+    const locName = (p.text && p.text[l] && p.text[l][0]) || p.name;
+    return `<option value="${p.id}">${locName}</option>`;
+  }).join('');
+
+  $('sim').innerHTML = `<option value="">${t.simPrompt}</option>` + optionsHtml;
+
+  const selA = $('distPoiA');
+  const selB = $('distPoiB');
+  if (selA && selB) {
+    const prevA = selA.value;
+    const prevB = selB.value;
+    selA.innerHTML = optionsHtml;
+    selB.innerHTML = optionsHtml;
+    if (prevA && pois.some(p => p.id === prevA)) selA.value = prevA;
+    else if (pois[0]) selA.value = pois[0].id;
+    if (prevB && pois.some(p => p.id === prevB)) selB.value = prevB;
+    else if (pois[1]) selB.value = pois[1].id;
+  }
 }
 
 /* ─── Lọc Danh Mục Tabs ─── */

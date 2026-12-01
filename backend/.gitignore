@@ -13,4 +13,8 @@ uploads/*
 !uploads/audio/
 uploads/audio/*
 !uploads/audio/.gitkeep
+!uploads/audio-v2/
+uploads/audio-v2/*
+!uploads/audio-v2/.gitkeep
+!uploads/audio-v2/dinh-doc-lap-vi.mp3
 

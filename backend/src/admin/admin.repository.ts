@@ -17,81 +17,21 @@ import { CreatePoiDto, UpdatePoiDto } from '../poi/dto.js';
 import { UpsertNarrationDto } from './dto.js';
 import { computeLiveMetrics, LIVE_TTL_SECONDS } from './live-metrics.js';
 
-export interface LiveMetrics {
-  onlineVisitors: number;
-  liveListeners: number;
-  preparingSessions: number;
-  playingSessions: number;
-  activeSessions: number;
-  speakingCount: number;
-  walkingCount: number;
-}
-
-/**
- * Tính toán đồng nhất các chỉ số trực tuyến & đang nghe từ VisitorSession và ListeningSession.
- */
-export function computeLiveMetrics(
-  activeVisitorSessions: Array<{ visitorId: string; isActive?: boolean; isSpeaking?: boolean }>,
-  activeListeningSessions: Array<{ visitorId: string; status: ListeningStatus }>,
-): LiveMetrics {
-  const activeVisitors = activeVisitorSessions.filter((v) => v.isActive !== false);
-  const activeVisitorIds = new Set(activeVisitors.map((v) => v.visitorId));
-
-  const activeSessionsForOnlineVisitors = activeListeningSessions.filter(
-    (s) =>
-      activeVisitorIds.has(s.visitorId) &&
-      (s.status === ListeningStatus.PLAYING || s.status === ListeningStatus.PREPARING),
-  );
-
-  const playingList = activeSessionsForOnlineVisitors.filter(
-    (s) => s.status === ListeningStatus.PLAYING,
-  );
-  const preparingList = activeSessionsForOnlineVisitors.filter(
-    (s) => s.status === ListeningStatus.PREPARING,
-  );
-
-  const listenerIds = new Set(playingList.map((s) => s.visitorId));
-  for (const v of activeVisitors) {
-    if (v.isSpeaking) {
-      listenerIds.add(v.visitorId);
-    }
-  }
-
-  const onlineVisitors = activeVisitorIds.size;
-  const liveListeners = listenerIds.size;
-  const preparingSessions = preparingList.length;
-  const playingSessions = playingList.length;
-  const activeSessions = liveListeners + preparingSessions;
-  const speakingCount = liveListeners;
-  const walkingCount = Math.max(0, onlineVisitors - speakingCount);
-
-  return {
-    onlineVisitors,
-    liveListeners,
-    preparingSessions,
-    playingSessions,
-    activeSessions,
-    speakingCount,
-    walkingCount,
-  };
-}
-
 @Injectable()
 export class AdminRepository {
   constructor(private readonly prisma: PrismaService) {}
 
   /**
-   * Trả về riêng các chỉ số trực tiếp (Live Radar & Active Listeners) cho GET /api/admin/live.
+   * Truy vấn nguồn chuẩn duy nhất cho dữ liệu trực tuyến (VisitorSession + ListeningSession) trong cửa sổ TTL.
    */
-  async getLive() {
-    const tenMinutesAgo = new Date(Date.now() - 10 * 60 * 1000);
-    const twoMinutesAgo = new Date(Date.now() - 2 * 60 * 1000);
+  private async getLiveSnapshot(ttlSeconds = LIVE_TTL_SECONDS) {
+    const threshold = new Date(Date.now() - ttlSeconds * 1000);
 
-    const [activeVisitorSessions, activeListeningSessions] = await Promise.all([
+    const [activeVisitorSessions, activeLiveListeningSessions] = await Promise.all([
       this.prisma.visitorSession.findMany({
         where: {
           isActive: true,
-          lastSeenAt: { gte: twoMinutesAgo },
+          lastSeenAt: { gte: threshold },
         },
         orderBy: { lastSeenAt: 'desc' },
         take: 100,
@@ -99,7 +39,7 @@ export class AdminRepository {
       this.prisma.listeningSession.findMany({
         where: {
           status: { in: [ListeningStatus.PLAYING, ListeningStatus.PREPARING] },
-          lastHeartbeatAt: { gte: tenMinutesAgo },
+          lastHeartbeatAt: { gte: threshold },
         },
         include: { poi: { select: { id: true, name: true } } },
         orderBy: { lastHeartbeatAt: 'desc' },
@@ -107,8 +47,37 @@ export class AdminRepository {
       }),
     ]);
 
-    const liveMetrics = computeLiveMetrics(activeVisitorSessions, activeListeningSessions);
-    const mappedLiveSessions = activeListeningSessions.map((s) => ({
+    const summary = computeLiveMetrics(
+      activeVisitorSessions,
+      activeLiveListeningSessions,
+      new Map(),
+      Date.now(),
+      ttlSeconds,
+    );
+
+    const liveMetrics = {
+      ...summary,
+      playingSessions: summary.liveListeners,
+      activeSessions: summary.liveListeners + summary.preparingSessions,
+      speakingCount: summary.liveListeners,
+      walkingCount: summary.walkingVisitors,
+    };
+
+    return {
+      liveMetrics,
+      activeVisitorSessions,
+      activeLiveListeningSessions,
+    };
+  }
+
+  /**
+   * Trả về riêng các chỉ số trực tiếp (Live Radar & Active Listeners) cho GET /api/admin/live.
+   */
+  async getLive() {
+    const { liveMetrics, activeVisitorSessions, activeLiveListeningSessions } =
+      await this.getLiveSnapshot(LIVE_TTL_SECONDS);
+
+    const mappedLiveSessions = activeLiveListeningSessions.map((s) => ({
       id: s.id,
       visitorId: s.visitorId,
       poiId: s.poiId,
@@ -159,8 +128,6 @@ export class AdminRepository {
       totalListeningEvents,
       completedSessionsCount,
       errorSessionsCount,
-      activeVisitorSessions,
-      activeLiveListeningSessions,
       recentListeningSessions,
       totalLanguages,
       availableLanguagesCount,
@@ -197,27 +164,6 @@ export class AdminRepository {
       }),
       this.prisma.listeningEvent.count({
         where: { status: ListeningStatus.ERROR },
-      }),
-
-      // Telemetry du khách online (cửa sổ 2 phút cho heartbeat thời gian thực)
-      this.prisma.visitorSession.findMany({
-        where: {
-          isActive: true,
-          lastSeenAt: { gte: twoMinutesAgo },
-        },
-        orderBy: { lastSeenAt: 'desc' },
-        take: 100,
-      }),
-
-      // Các phiên đang hoạt động (PLAYING / PREPARING trong 10 phút gần nhất)
-      this.prisma.listeningSession.findMany({
-        where: {
-          status: { in: [ListeningStatus.PLAYING, ListeningStatus.PREPARING] },
-          lastHeartbeatAt: { gte: tenMinutesAgo },
-        },
-        include: { poi: { select: { id: true, name: true } } },
-        orderBy: { lastHeartbeatAt: 'desc' },
-        take: 100,
       }),
 
       // Danh sách phiên nghe gần nhất cho bảng theo dõi
@@ -292,8 +238,7 @@ export class AdminRepository {
       }),
     ]);
 
-    // Tính toán đồng nhất các chỉ số trực tuyến & đang nghe qua computeLiveMetrics
-    const liveMetrics = computeLiveMetrics(activeVisitorSessions, activeLiveListeningSessions);
+    const { liveMetrics, activeVisitorSessions, activeLiveListeningSessions } = liveSnapshot;
 
     // Lấy tên các POI cho topPois
     const topPoiIds = topPois.map((p) => p.poiId);

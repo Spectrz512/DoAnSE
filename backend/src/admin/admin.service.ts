@@ -109,11 +109,13 @@ export class AdminService {
     }
 
     const filename = sanitizeAudioFilename(file.originalname);
-    const uploadDir = join(process.cwd(), 'uploads', 'audio');
+    const audioSubdir =
+      (process.env.AUDIO_UPLOAD_SUBDIR || 'audio').trim().replace(/[^a-zA-Z0-9_-]/g, '') || 'audio';
+    const uploadDir = join(process.cwd(), 'uploads', audioSubdir);
     mkdirSync(uploadDir, { recursive: true });
     writeFileSync(join(uploadDir, filename), file.buffer);
 
-    const audioUrl = `/uploads/audio/${filename}`;
+    const audioUrl = `/uploads/${audioSubdir}/${filename}`;
 
     if (dto?.poiId && dto?.language) {
       await this.admin.updateNarrationAudio(
