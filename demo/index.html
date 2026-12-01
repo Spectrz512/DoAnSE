@@ -2014,6 +2014,7 @@ article.poi.playing-poi {
         <div style="display:flex;gap:8px;flex-wrap:wrap;">
           <button class="btn-primary" id="start" style="flex:1;">▶ Bắt đầu</button>
           <button id="next" style="flex:1;">⏭ Điểm tiếp</button>
+          <button type="button" class="btn-outline" id="measureTourBtn" onclick="drawTourDistanceOnMap()" title="Vẽ tuyến và tính tổng quãng đường tour trên bản đồ">📏 Đo Tour</button>
           <button class="btn-danger" id="clear" title="Xóa toàn bộ tour">🗑</button>
         </div>
       </div>
@@ -6892,7 +6893,11 @@ function speak(id, manual = false) {
       ? apiBase.replace(/\/api\/?$/, '') + uploadedAudioUrl
       : uploadedAudioUrl;
     activeEngine = 'mp3';
+<<<<<<< HEAD
+    activeEngineDetail = 'uploads';
+=======
     activeEngineDetail = uploadedAudioUrl.includes('/uploads/audio-v2') ? 'audio-v2' : 'uploads';
+>>>>>>> origin/main
     const audioEl = new Audio(resolvedUrl);
     audioEl.playbackRate = currentPlaybackRate;
     currentAudioEl = audioEl;
@@ -7894,6 +7899,8 @@ async function loadSuggestedTours() {
         const isCurrent = Array.isArray(tour) && Array.isArray(t.poiIds) &&
           tour.length === t.poiIds.length &&
           t.poiIds.every((id, idx) => tour[idx] === id);
+        const distM = typeof t.totalDistanceM === 'number' ? t.totalDistanceM : 0;
+        const distKm = (distM / 1000).toFixed(2);
 
         return `
         <div style="background:var(--surface);border:1.5px solid ${isCurrent ? 'var(--accent)' : 'var(--border)'};border-radius:var(--radius-sm);padding:10px 12px;display:flex;flex-direction:column;gap:6px;">
@@ -7902,11 +7909,14 @@ async function loadSuggestedTours() {
             <span style="font-size:11px;font-family:var(--font-mono);background:var(--accent-subtle);color:var(--accent);padding:2px 6px;border-radius:4px;font-weight:700;">${t.estimatedMinutes} ${labels.minutes}</span>
           </div>
           <div style="font-size:12px;color:var(--text-muted);">${t.description || ''}</div>
-          <div style="display:flex;justify-content:space-between;align-items:center;margin-top:4px;">
-            <span style="font-size:11px;color:var(--text-muted);">📍 ${t.stops.length} ${labels.stops}</span>
-            <button class="btn ${isCurrent ? 'btn-primary' : 'btn-outline'}" style="font-size:11px;padding:3px 10px;min-height:28px;" onclick="applySuggestedTour('${t.id}')">
-              ${isCurrent ? labels.applied : labels.apply}
-            </button>
+          <div style="display:flex;justify-content:space-between;align-items:center;margin-top:4px;gap:6px;flex-wrap:wrap;">
+            <span style="font-size:11px;color:var(--text-muted);">📍 ${t.stops.length} ${labels.stops} · 📏 <b style="color:var(--emerald);font-family:var(--font-mono);">${distM.toLocaleString()} m</b> (~${distKm} km)</span>
+            <div style="display:flex;gap:6px;">
+              <button class="btn btn-outline" style="font-size:11px;padding:3px 8px;min-height:28px;" onclick="measureSuggestedTour('${t.id}')" title="Vẽ tuyến và xem tổng quãng đường trên bản đồ">📏 Đo</button>
+              <button class="btn ${isCurrent ? 'btn-primary' : 'btn-outline'}" style="font-size:11px;padding:3px 10px;min-height:28px;" onclick="applySuggestedTour('${t.id}')">
+                ${isCurrent ? labels.applied : labels.apply}
+              </button>
+            </div>
           </div>
         </div>
       `;
@@ -7936,6 +7946,96 @@ function applySuggestedTour(tourId) {
 }
 window.applySuggestedTour = applySuggestedTour;
 
+function computeTourDistanceLocal(poiIdsList) {
+  const ordered = (poiIdsList || []).map(id => pois.find(p => p.id === id)).filter(Boolean);
+  let totalM = 0;
+  let audioSec = 0;
+  for (let i = 0; i < ordered.length; i++) {
+    audioSec += Math.round((ordered[i].duration || 2) * 60);
+    if (i > 0) {
+      totalM += dist(ordered[i - 1].lat, ordered[i - 1].lng, ordered[i].lat, ordered[i].lng);
+    }
+  }
+  const roundedM = Math.round(totalM);
+  const walkSec = Math.round(totalM / ((4 * 1000) / 3600));
+  return {
+    ordered,
+    totalDistanceM: roundedM,
+    totalDistanceKm: Math.round((roundedM / 1000) * 1000) / 1000,
+    walkingMinutes: Math.round(walkSec / 60),
+    listeningMinutes: Math.round(audioSec / 60),
+    estimatedMinutes: Math.max(1, Math.ceil((walkSec + audioSec) / 60)),
+  };
+}
+
+async function drawTourDistanceOnMap(poiIdsList = null, tourLabel = '') {
+  const targetIds = Array.isArray(poiIdsList) && poiIdsList.length > 0 ? poiIdsList : tour;
+  if (!targetIds || targetIds.length < 2) {
+    toast('Tour cần ít nhất 2 điểm dừng để đo tổng quãng đường', '⚠️');
+    return;
+  }
+  const lang = ($('lang') ? $('lang').value : 'vi') || 'vi';
+  let totalM = 0;
+  let totalKm = 0;
+  let sourceLabel = 'Local';
+
+  if (typeof ApiClient !== 'undefined' && ApiClient.planCustomRoute) {
+    const res = await ApiClient.planCustomRoute({ poiIds: targetIds, language: lang, walkingSpeedKmh: 4 });
+    if (res.ok && res.data && typeof res.data.totalDistanceM === 'number') {
+      totalM = res.data.totalDistanceM;
+      totalKm = res.data.totalDistanceKm ?? (Math.round((totalM / 1000) * 1000) / 1000);
+      sourceLabel = 'API';
+    }
+  }
+  const localStats = computeTourDistanceLocal(targetIds);
+  if (!totalM && localStats.totalDistanceM > 0) {
+    totalM = localStats.totalDistanceM;
+    totalKm = localStats.totalDistanceKm;
+  }
+
+  const ordered = localStats.ordered;
+  const distText = `${totalM.toLocaleString()} m (${totalKm.toFixed(3)} km)`;
+  const labelPrefix = tourLabel || (lang === 'vi' ? 'Tổng quãng đường Tour' : 'Tour Total Distance');
+  const textEl = $('distTwoPoisText');
+  const boxEl = $('distTwoPoisResult');
+  if (textEl) {
+    textEl.innerHTML = `🧭 <b>${labelPrefix}</b> (${ordered.length} điểm): <span style="color:var(--emerald);font-family:var(--font-mono);">${distText}</span> <span style="font-size:11px;color:var(--text-muted);">(${sourceLabel})</span>`;
+  }
+  if (boxEl) boxEl.classList.add('visible');
+
+  if (leafletMap && typeof L !== 'undefined' && ordered.length >= 2) {
+    if (distanceMeasureLine) {
+      try { leafletMap.removeLayer(distanceMeasureLine); } catch {}
+    }
+    const latlngs = ordered.map(p => [p.lat, p.lng]);
+    distanceMeasureLine = L.polyline(latlngs, {
+      color: '#10B981',
+      weight: 4,
+      opacity: 0.9,
+      dashArray: '8, 6'
+    }).addTo(leafletMap);
+    distanceMeasureLine.bindTooltip(`🧭 ${ordered.length} điểm · ${distText}`, { permanent: true, direction: 'center' }).openTooltip();
+    leafletMap.fitBounds(distanceMeasureLine.getBounds(), { padding: [55, 55] });
+  }
+}
+window.drawTourDistanceOnMap = drawTourDistanceOnMap;
+
+async function measureSuggestedTour(tourId) {
+  const tours = window._suggestedToursCache || [];
+  const found = tours.find(t => t.id === tourId);
+  if (!found) return;
+  if (typeof ApiClient !== 'undefined' && ApiClient.fetchTourDistance) {
+    const lang = ($('lang') ? $('lang').value : 'vi') || 'vi';
+    const res = await ApiClient.fetchTourDistance(tourId, lang);
+    if (res.ok && typeof res.totalDistanceM === 'number') {
+      await drawTourDistanceOnMap(found.poiIds, found.name);
+      return;
+    }
+  }
+  await drawTourDistanceOnMap(found.poiIds, found.name);
+}
+window.measureSuggestedTour = measureSuggestedTour;
+
 async function recalculateCustomRoute() {
   const box = $('routeMetricsBox');
   if (!box) return;
@@ -7947,18 +8047,31 @@ async function recalculateCustomRoute() {
   const labels = (ApiClient.getTourLabels ? ApiClient.getTourLabels(lang) : null) || {
     minutes: 'phút', minShort: 'p', walk: 'Đi bộ', listen: 'Thuyết minh', totalDist: 'Tổng khoảng cách:', estTime: 'Thời gian dự kiến:'
   };
+
+  let metrics = null;
   try {
     const res = await ApiClient.planCustomRoute({ poiIds: tour, language: lang, walkingSpeedKmh: 4 });
     if (res.ok && res.data) {
-      box.style.display = 'block';
-      if ($('routeTotalDistLabel')) $('routeTotalDistLabel').textContent = labels.totalDist || 'Tổng khoảng cách:';
-      if ($('routeTotalTimeLabel')) $('routeTotalTimeLabel').textContent = labels.estTime || 'Thời gian dự kiến:';
-      $('routeTotalDist').textContent = `${(res.data.totalDistanceM || 0).toLocaleString()} m (~${((res.data.totalDistanceM || 0) / 1000).toFixed(1)} km)`;
-      $('routeTotalTime').textContent = `${res.data.estimatedMinutes || 0} ${labels.minutes} (${labels.walk || 'Đi bộ'}: ${res.data.walkingMinutes || 0}${labels.minShort} · ${labels.listen || 'Thuyết minh'}: ${res.data.listeningMinutes || 0}${labels.minShort})`;
+      metrics = {
+        totalDistanceM: res.data.totalDistanceM || 0,
+        estimatedMinutes: res.data.estimatedMinutes || 0,
+        walkingMinutes: res.data.walkingMinutes ?? Math.round((res.data.totalWalkingDurationSec || 0) / 60),
+        listeningMinutes: res.data.listeningMinutes ?? Math.round((res.data.totalAudioDurationSec || 0) / 60),
+      };
     }
   } catch (err) {
     console.debug('Lỗi tính route metrics:', err);
   }
+
+  if (!metrics) {
+    metrics = computeTourDistanceLocal(tour);
+  }
+
+  box.style.display = 'block';
+  if ($('routeTotalDistLabel')) $('routeTotalDistLabel').textContent = labels.totalDist || 'Tổng khoảng cách:';
+  if ($('routeTotalTimeLabel')) $('routeTotalTimeLabel').textContent = labels.estTime || 'Thời gian dự kiến:';
+  $('routeTotalDist').textContent = `${(metrics.totalDistanceM || 0).toLocaleString()} m (~${((metrics.totalDistanceM || 0) / 1000).toFixed(2)} km)`;
+  $('routeTotalTime').textContent = `${metrics.estimatedMinutes || 0} ${labels.minutes} (${labels.walk || 'Đi bộ'}: ${metrics.walkingMinutes || 0}${labels.minShort} · ${labels.listen || 'Thuyết minh'}: ${metrics.listeningMinutes || 0}${labels.minShort})`;
 }
 window.recalculateCustomRoute = recalculateCustomRoute;
 

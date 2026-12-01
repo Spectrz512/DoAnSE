@@ -11,6 +11,7 @@
 
 import { Injectable, NotFoundException } from '@nestjs/common';
 import { Language } from '@prisma/client';
+import { haversineMeters } from '../poi/poi-overlap.js';
 import { CustomRouteDto, TourQueryDto } from './dto.js';
 import { TourRepository } from './tour.repository.js';
 
@@ -70,7 +71,7 @@ export class TourService {
 
       if (idx > 0) {
         const prev = orderedPois[idx - 1];
-        legDistanceM = this.calculateHaversineDistance(
+        legDistanceM = haversineMeters(
           prev.latitude,
           prev.longitude,
           poi.latitude,
@@ -93,19 +94,70 @@ export class TourService {
       1,
       Math.ceil((totalAudioSec + totalWalkSec) / 60),
     );
+    const roundedDistanceM = Math.round(totalDistanceM);
+    const totalDistanceKm = Math.round((roundedDistanceM / 1000) * 1000) / 1000;
 
     return {
       stops,
       totalStops: stops.length,
-      totalDistanceM: Math.round(totalDistanceM),
+      totalDistanceM: roundedDistanceM,
+      totalDistanceKm,
       totalAudioDurationSec: totalAudioSec,
       totalWalkingDurationSec: totalWalkSec,
+      walkingMinutes: Math.round(totalWalkSec / 60),
+      listeningMinutes: Math.round(totalAudioSec / 60),
       estimatedMinutes: calculatedMinutes,
     };
   }
 
   createCustomRoute(dto: CustomRouteDto) {
     return this.plan(dto.poiIds, dto.language ?? Language.vi, dto.walkingSpeedKmh ?? 4);
+  }
+
+  /**
+   * Tính tổng quãng đường (m / km) và từng chặng của một Tour theo thứ tự TourStop.
+   */
+  async getDistance(id: string, language?: Language) {
+    const tour = await this.repository.findById(id, language);
+    if (!tour) throw new NotFoundException('Tour not found');
+
+    const stops = tour.stops ?? [];
+    let totalDistanceM = 0;
+    const legs: Array<{
+      fromPoiId: string;
+      fromName: string;
+      toPoiId: string;
+      toName: string;
+      distanceMeters: number;
+    }> = [];
+
+    for (let i = 1; i < stops.length; i++) {
+      const prevPoi = stops[i - 1]?.poi;
+      const curPoi = stops[i]?.poi;
+      if (!prevPoi || !curPoi) continue;
+      const legM = haversineMeters(prevPoi.latitude, prevPoi.longitude, curPoi.latitude, curPoi.longitude);
+      totalDistanceM += legM;
+      legs.push({
+        fromPoiId: prevPoi.id,
+        fromName: prevPoi.name,
+        toPoiId: curPoi.id,
+        toName: curPoi.name,
+        distanceMeters: Math.round(legM * 100) / 100,
+      });
+    }
+
+    const roundedDistanceM = Math.round(totalDistanceM);
+    const totalDistanceKm = Math.round((roundedDistanceM / 1000) * 1000) / 1000;
+
+    return {
+      tourId: tour.id,
+      tourName: tour.name,
+      totalStops: stops.length,
+      totalDistanceM: roundedDistanceM,
+      totalDistanceKm,
+      formatted: roundedDistanceM >= 1000 ? `${totalDistanceKm.toFixed(2)} km` : `${roundedDistanceM} m`,
+      legs,
+    };
   }
 
   private enrichTourMetrics(tour: any) {
@@ -120,7 +172,7 @@ export class TourService {
       totalAudioSec += narration?.durationSeconds ?? 120;
 
       if (i > 0 && stops[i - 1].poi && poi) {
-        totalDistanceM += this.calculateHaversineDistance(
+        totalDistanceM += haversineMeters(
           stops[i - 1].poi.latitude,
           stops[i - 1].poi.longitude,
           poi.latitude,
@@ -131,24 +183,15 @@ export class TourService {
 
     const totalWalkSec = Math.round(totalDistanceM / walkingSpeedMps);
     const calculatedDurationMin = Math.max(1, Math.ceil((totalAudioSec + totalWalkSec) / 60));
+    const roundedDistanceM = Math.round(totalDistanceM);
+    const totalDistanceKm = Math.round((roundedDistanceM / 1000) * 1000) / 1000;
 
     return {
       ...tour,
       totalStops: stops.length,
-      totalDistanceM: Math.round(totalDistanceM),
+      totalDistanceM: roundedDistanceM,
+      totalDistanceKm,
       calculatedDurationMin,
     };
-  }
-
-  private calculateHaversineDistance(lat1: number, lon1: number, lat2: number, lon2: number): number {
-    const R = 6371000;
-    const toRad = (deg: number) => (deg * Math.PI) / 180;
-    const dLat = toRad(lat2 - lat1);
-    const dLon = toRad(lon2 - lon1);
-    const a =
-      Math.sin(dLat / 2) * Math.sin(dLat / 2) +
-      Math.cos(toRad(lat1)) * Math.cos(toRad(lat2)) * Math.sin(dLon / 2) * Math.sin(dLon / 2);
-    const c = 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
-    return R * c;
   }
 }

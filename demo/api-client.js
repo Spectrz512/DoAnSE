@@ -376,11 +376,11 @@
 
     const stops = Array.isArray(raw.stops)
       ? raw.stops.map(s => ({
-          id: s.id,
-          poiId: s.poiId,
-          position: typeof s.position === 'number' ? s.position : 0,
-          poi: s.poi ? normalizePoi(s.poi) : null
-        })).sort((a, b) => a.position - b.position)
+        id: s.id,
+        poiId: s.poiId,
+        position: typeof s.position === 'number' ? s.position : 0,
+        poi: s.poi ? normalizePoi(s.poi) : null
+      })).sort((a, b) => a.position - b.position)
       : [];
 
     const lang = normalizeLanguage(language);
@@ -392,6 +392,10 @@
       description: (i18n && i18n.description) || raw.description || '',
       isSuggested: Boolean(raw.isSuggested),
       estimatedMinutes: typeof raw.estimatedMinutes === 'number' ? raw.estimatedMinutes : stops.length * 8,
+      totalDistanceM: typeof raw.totalDistanceM === 'number' ? raw.totalDistanceM : 0,
+      totalDistanceKm: typeof raw.totalDistanceKm === 'number'
+        ? raw.totalDistanceKm
+        : (typeof raw.totalDistanceM === 'number' ? Math.round((raw.totalDistanceM / 1000) * 1000) / 1000 : 0),
       stops,
       poiIds: stops.map(s => s.poiId).filter(Boolean)
     };
@@ -421,6 +425,7 @@
     }
   }
 
+
   async function validateAccessPass(code) {
     const cleanCode = String(code || '').trim();
     if (!cleanCode) return { ok: false, error: 'Mã không hợp lệ' };
@@ -431,6 +436,7 @@
       return { ok: false, error: err.message };
     }
   }
+
 
   async function createAccessPass({ tourId, expiresInHours = 24, code } = {}) {
     try {
@@ -447,6 +453,7 @@
       return { ok: false, error: err.message };
     }
   }
+
 
   async function sendHeartbeat(heartbeatData = {}) {
     if (!heartbeatData || !heartbeatData.visitorId) {
@@ -474,6 +481,7 @@
     }
   }
 
+
   function sendLeave(visitorId) {
     if (!visitorId) return;
     const cleanId = String(visitorId).trim();
@@ -489,7 +497,7 @@
         headers: { 'Content-Type': 'application/json' },
         body: payload,
         keepalive: true
-      }).catch(() => {});
+      }).catch(() => { });
     }
   }
 
@@ -585,6 +593,20 @@
       return { ok: true, source: 'api', candidates: Array.isArray(data) ? data : [] };
     } catch (err) {
       return { ok: false, source: 'offline', error: err.message, candidates: [] };
+    }
+  }
+
+  async function fetchGeoDistance({ lat1, lng1, lat2, lng2 }) {
+    const coords = [Number(lat1), Number(lng1), Number(lat2), Number(lng2)];
+    if (!coords.every(Number.isFinite)) {
+      return { ok: false, error: 'Tọa độ không hợp lệ' };
+    }
+    try {
+      const endpoint = `/geo/distance?lat1=${coords[0]}&lng1=${coords[1]}&lat2=${coords[2]}&lng2=${coords[3]}`;
+      const data = await safeFetch(endpoint, { method: 'GET' });
+      return { ok: true, source: 'api', ...data };
+    } catch (err) {
+      return { ok: false, source: 'offline', error: err.message };
     }
   }
 
@@ -728,7 +750,7 @@
       if (Array.isArray(data) && data.length > 0) {
         return { ok: true, languages: data };
       }
-    } catch (e) {}
+    } catch (e) { }
     // Fallback 20 ngôn ngữ
     return {
       ok: true,
@@ -813,6 +835,17 @@
       return { ok: true, data };
     } catch (err) {
       return { ok: false, error: err.message };
+    }
+  }
+
+  async function fetchTourDistance(tourId, language = 'vi') {
+    if (!tourId) return { ok: false, error: 'Thiếu tourId' };
+    const lang = normalizeLanguage(language);
+    try {
+      const data = await safeFetch(`/tours/${encodeURIComponent(tourId)}/distance?language=${lang}`, { method: 'GET' });
+      return { ok: true, source: 'api', ...data };
+    } catch (err) {
+      return { ok: false, source: 'offline', error: err.message };
     }
   }
 
@@ -932,6 +965,7 @@
     }
   }
 
+
   async function uploadPoiAudio(poiId, formData, adminKey = 'local-admin-key-change-me') {
     const endpoint = poiId
       ? `/admin/pois/${encodeURIComponent(poiId)}/audio`
@@ -952,6 +986,7 @@
     }
   }
 
+
   /**
    * Lấy danh sách địa chỉ IPv4 LAN thực tế của máy chủ Backend
    */
@@ -963,6 +998,7 @@
       return { ok: false, error: err.message };
     }
   }
+
 
   /**
    * Lấy mã QR hiệu lực theo ngày hiện tại (múi giờ Asia/Ho_Chi_Minh) từ Backend
@@ -976,6 +1012,7 @@
       return { ok: false, error: err.message };
     }
   }
+
 
   /**
    * Xác thực mã QR hàng ngày (chữ ký HMAC & hiệu lực 24h)
@@ -991,6 +1028,7 @@
       return { ok: false, error: err.message };
     }
   }
+
 
   const ApiClient = {
     setBaseUrl,
@@ -1012,6 +1050,7 @@
     sendLeave,
     fetchNearbyPois,
     fetchGeoCandidates,
+    fetchGeoDistance,
     recordListeningEvent,
     startListeningSession,
     updateListeningSession,
@@ -1019,6 +1058,7 @@
     recordAccessEvent,
     fetchLanguages,
     fetchSuggestedTours,
+    fetchTourDistance,
     planCustomRoute,
     sendChatMessage,
     // Network & System Info
