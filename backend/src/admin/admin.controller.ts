@@ -43,6 +43,11 @@ export class AdminController {
     return this.admin.getStats();
   }
 
+  @Get('live')
+  getLive() {
+    return this.admin.getLive();
+  }
+
   @Get('audit-events')
   getAuditEvents() {
     return this.admin.getAuditEvents();

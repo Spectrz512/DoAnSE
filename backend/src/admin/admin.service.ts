@@ -48,6 +48,10 @@ export class AdminService {
     return this.admin.getStats();
   }
 
+  getLive() {
+    return this.admin.getLive();
+  }
+
   getAuditEvents() {
     return this.admin.listAuditEvents();
   }

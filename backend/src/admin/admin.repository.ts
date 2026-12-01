@@ -16,9 +16,124 @@ import { PrismaService } from '../database/prisma.service.js';
 import { CreatePoiDto, UpdatePoiDto } from '../poi/dto.js';
 import { UpsertNarrationDto } from './dto.js';
 
+export interface LiveMetrics {
+  onlineVisitors: number;
+  liveListeners: number;
+  preparingSessions: number;
+  playingSessions: number;
+  activeSessions: number;
+  speakingCount: number;
+  walkingCount: number;
+}
+
+/**
+ * Tính toán đồng nhất các chỉ số trực tuyến & đang nghe từ VisitorSession và ListeningSession.
+ */
+export function computeLiveMetrics(
+  activeVisitorSessions: Array<{ visitorId: string; isActive?: boolean; isSpeaking?: boolean }>,
+  activeListeningSessions: Array<{ visitorId: string; status: ListeningStatus }>,
+): LiveMetrics {
+  const activeVisitors = activeVisitorSessions.filter((v) => v.isActive !== false);
+  const activeVisitorIds = new Set(activeVisitors.map((v) => v.visitorId));
+
+  const activeSessionsForOnlineVisitors = activeListeningSessions.filter(
+    (s) =>
+      activeVisitorIds.has(s.visitorId) &&
+      (s.status === ListeningStatus.PLAYING || s.status === ListeningStatus.PREPARING),
+  );
+
+  const playingList = activeSessionsForOnlineVisitors.filter(
+    (s) => s.status === ListeningStatus.PLAYING,
+  );
+  const preparingList = activeSessionsForOnlineVisitors.filter(
+    (s) => s.status === ListeningStatus.PREPARING,
+  );
+
+  const listenerIds = new Set(playingList.map((s) => s.visitorId));
+  for (const v of activeVisitors) {
+    if (v.isSpeaking) {
+      listenerIds.add(v.visitorId);
+    }
+  }
+
+  const onlineVisitors = activeVisitorIds.size;
+  const liveListeners = listenerIds.size;
+  const preparingSessions = preparingList.length;
+  const playingSessions = playingList.length;
+  const activeSessions = liveListeners + preparingSessions;
+  const speakingCount = liveListeners;
+  const walkingCount = Math.max(0, onlineVisitors - speakingCount);
+
+  return {
+    onlineVisitors,
+    liveListeners,
+    preparingSessions,
+    playingSessions,
+    activeSessions,
+    speakingCount,
+    walkingCount,
+  };
+}
+
 @Injectable()
 export class AdminRepository {
   constructor(private readonly prisma: PrismaService) {}
+
+  /**
+   * Trả về riêng các chỉ số trực tiếp (Live Radar & Active Listeners) cho GET /api/admin/live.
+   */
+  async getLive() {
+    const tenMinutesAgo = new Date(Date.now() - 10 * 60 * 1000);
+    const twoMinutesAgo = new Date(Date.now() - 2 * 60 * 1000);
+
+    const [activeVisitorSessions, activeListeningSessions] = await Promise.all([
+      this.prisma.visitorSession.findMany({
+        where: {
+          isActive: true,
+          lastSeenAt: { gte: twoMinutesAgo },
+        },
+        orderBy: { lastSeenAt: 'desc' },
+        take: 100,
+      }),
+      this.prisma.listeningSession.findMany({
+        where: {
+          status: { in: [ListeningStatus.PLAYING, ListeningStatus.PREPARING] },
+          lastHeartbeatAt: { gte: tenMinutesAgo },
+        },
+        include: { poi: { select: { id: true, name: true } } },
+        orderBy: { lastHeartbeatAt: 'desc' },
+        take: 100,
+      }),
+    ]);
+
+    const liveMetrics = computeLiveMetrics(activeVisitorSessions, activeListeningSessions);
+    const mappedLiveSessions = activeListeningSessions.map((s) => ({
+      id: s.id,
+      visitorId: s.visitorId,
+      poiId: s.poiId,
+      poiName: s.poi ? s.poi.name : s.poiId,
+      language: s.language,
+      mode: s.mode,
+      status: s.status,
+      startedAt: s.startedAt,
+      lastHeartbeatAt: s.lastHeartbeatAt,
+      durationSeconds: s.durationSeconds,
+      errorMessage: s.errorMessage,
+    }));
+
+    return {
+      ...liveMetrics,
+      liveMetrics,
+      activeVisitorsCount: liveMetrics.onlineVisitors,
+      concurrentListenersCount: liveMetrics.liveListeners,
+      activeListeningSessionsCount: liveMetrics.activeSessions,
+      activeSessionsCount: liveMetrics.activeSessions,
+      preparingSessionsCount: liveMetrics.preparingSessions,
+      playingSessionsCount: liveMetrics.playingSessions,
+      activeVisitorSessions,
+      liveListeningSessions: mappedLiveSessions,
+    };
+  }
 
   /**
    * Thống kê tổng hợp toàn diện phục vụ Admin Dashboard (Nhóm A & Nhóm B)
@@ -42,14 +157,11 @@ export class AdminRepository {
       totalNarrations,
       totalTours,
       totalListeningEvents,
-      activeListeningSessionsCount,
-      preparingSessionsCount,
-      playingSessionsCount,
       completedSessionsCount,
       errorSessionsCount,
-      activeVisitorsCount,
       activeVisitorSessions,
-      liveListeningSessions,
+      activeLiveListeningSessions,
+      recentListeningSessions,
       totalLanguages,
       availableLanguagesCount,
       topPois,
@@ -77,24 +189,6 @@ export class AdminRepository {
 
       // Lượt nghe & Phiên nghe
       this.prisma.listeningEvent.count(),
-      this.prisma.listeningSession.count({
-        where: {
-          status: { in: [ListeningStatus.PLAYING, ListeningStatus.PREPARING] },
-          lastHeartbeatAt: { gte: tenMinutesAgo },
-        },
-      }),
-      this.prisma.listeningSession.count({
-        where: {
-          status: ListeningStatus.PREPARING,
-          lastHeartbeatAt: { gte: tenMinutesAgo },
-        },
-      }),
-      this.prisma.listeningSession.count({
-        where: {
-          status: ListeningStatus.PLAYING,
-          lastHeartbeatAt: { gte: tenMinutesAgo },
-        },
-      }),
       this.prisma.listeningEvent.count({
         where: { status: ListeningStatus.COMPLETED },
       }),
@@ -103,22 +197,27 @@ export class AdminRepository {
       }),
 
       // Telemetry du khách online (cửa sổ 2 phút cho heartbeat thời gian thực)
-      this.prisma.visitorSession.count({
-        where: {
-          isActive: true,
-          lastSeenAt: { gte: twoMinutesAgo },
-        },
-      }),
       this.prisma.visitorSession.findMany({
         where: {
           isActive: true,
           lastSeenAt: { gte: twoMinutesAgo },
         },
         orderBy: { lastSeenAt: 'desc' },
-        take: 50,
+        take: 100,
       }),
 
-      // Danh sách phiên nghe (bao gồm đang chạy & lịch sử gần nhất)
+      // Các phiên đang hoạt động (PLAYING / PREPARING trong 10 phút gần nhất)
+      this.prisma.listeningSession.findMany({
+        where: {
+          status: { in: [ListeningStatus.PLAYING, ListeningStatus.PREPARING] },
+          lastHeartbeatAt: { gte: tenMinutesAgo },
+        },
+        include: { poi: { select: { id: true, name: true } } },
+        orderBy: { lastHeartbeatAt: 'desc' },
+        take: 100,
+      }),
+
+      // Danh sách phiên nghe gần nhất cho bảng theo dõi
       this.prisma.listeningSession.findMany({
         include: { poi: { select: { id: true, name: true } } },
         orderBy: { lastHeartbeatAt: 'desc' },
@@ -190,12 +289,8 @@ export class AdminRepository {
       }),
     ]);
 
-    // Tính số người nghe đồng thời (distinct visitorId trong phiên đang phát)
-    const distinctListeners = new Set(
-      liveListeningSessions
-        .filter((s) => s.status === ListeningStatus.PLAYING)
-        .map((s) => s.visitorId),
-    ).size;
+    // Tính toán đồng nhất các chỉ số trực tuyến & đang nghe qua computeLiveMetrics
+    const liveMetrics = computeLiveMetrics(activeVisitorSessions, activeLiveListeningSessions);
 
     // Lấy tên các POI cho topPois
     const topPoiIds = topPois.map((p) => p.poiId);
@@ -248,7 +343,15 @@ export class AdminRepository {
       source: b.source,
       count: b._count.source,
     }));
-    const mappedLiveSessions = liveListeningSessions.map((s) => ({
+
+    const seenSessionIds = new Set<string>();
+    const combinedSessions = [...activeLiveListeningSessions, ...recentListeningSessions].filter((s) => {
+      if (seenSessionIds.has(s.id)) return false;
+      seenSessionIds.add(s.id);
+      return true;
+    });
+
+    const mappedLiveSessions = combinedSessions.map((s) => ({
       id: s.id,
       visitorId: s.visitorId,
       poiId: s.poiId,
@@ -276,11 +379,15 @@ export class AdminRepository {
       todayAccessEvents: todayVisits,
       totalListeningEvents,
       totalListenings: totalListeningEvents,
-      activeListeningSessionsCount,
-      activeSessionsCount: activeListeningSessionsCount,
-      concurrentListenersCount: distinctListeners,
-      preparingSessionsCount,
-      playingSessionsCount,
+      liveMetrics,
+      onlineVisitors: liveMetrics.onlineVisitors,
+      liveListeners: liveMetrics.liveListeners,
+      preparingSessions: liveMetrics.preparingSessions,
+      activeListeningSessionsCount: liveMetrics.activeSessions,
+      activeSessionsCount: liveMetrics.activeSessions,
+      concurrentListenersCount: liveMetrics.liveListeners,
+      preparingSessionsCount: liveMetrics.preparingSessions,
+      playingSessionsCount: liveMetrics.playingSessions,
       completedSessionsCount,
       completedListenings: completedSessionsCount,
       errorSessionsCount,
@@ -291,7 +398,7 @@ export class AdminRepository {
       totalTours,
       totalLanguages: totalLanguages || 20,
       availableLanguagesCount: availableLanguagesCount || 20,
-      activeVisitorsCount,
+      activeVisitorsCount: liveMetrics.onlineVisitors,
 
       // ══════════════════════════════════════════════
       // NHÓM B — TRẠNG THÁI NGHE TRỰC TIẾP & CHI TIẾT
